@@ -12,7 +12,17 @@ final class ComputerKeyboard {
     boolean armed(int flag){return (modifiers&flag)!=0;}
     int consume(){int result=modifiers;modifiers=0;return result;}
     void reset(){modifiers=0;page=QWERTY;}
-    static boolean wideLayout(int availableWidthDp,int availableHeightDp){return availableWidthDp>=600&&availableHeightDp>=480;}
+    static boolean wideLayout(int availableWidthDp,int availableHeightDp,boolean landscape){
+        return landscape?availableWidthDp>=480:availableWidthDp>=600&&availableHeightDp>=480;
+    }
+    /** Keep seven rows, including the taller arrow cluster, inside a landscape input budget. */
+    static int landscapeKeyHeight(int availableHeightDp){
+        int budget=Math.min(250,availableHeightDp*2/3);
+        return Math.max(19,Math.min(29,(budget-64)/6-4));
+    }
+    static int landscapeArrowHeight(int availableHeightDp){
+        return Math.max(17,Math.min(23,landscapeKeyHeight(availableHeightDp)-2));
+    }
     static int meta(int flags){
         return ((flags&CTRL)!=0?KeyEvent.META_CTRL_ON|KeyEvent.META_CTRL_LEFT_ON:0)
                 |((flags&ALT)!=0?KeyEvent.META_ALT_ON|KeyEvent.META_ALT_LEFT_ON:0)

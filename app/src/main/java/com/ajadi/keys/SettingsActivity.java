@@ -138,7 +138,7 @@ public final class SettingsActivity extends Activity {
         text("Удаление",22);
         toggle(prefs,"doubleDeleteWord","Удалять слово: тап Backspace, затем короткое удержание",true);
         text("Удержание Backspace: сначала по символам, через 2 секунды — по словам.",14);
-        text("Три быстрых нажатия Backspace очищают обычное текстовое поле.",14);
+        text("Свайп вверх по Backspace открывает подтверждение очистки обычного поля.",14);
         text("Буфер обмена",22);
         Switch history = new Switch(this);
         history.setText("Недавние элементы (только в памяти)");

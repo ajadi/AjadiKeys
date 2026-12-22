@@ -51,14 +51,15 @@ public final class AjadiImeService extends InputMethodService {
     private AlternatePopup alternatePopup;
     private KeyPreview keyPreview;
     private boolean holdActive;
-    private long touchEpoch,keyboardTouchSequence;
+    private long touchEpoch;
+    private BackspaceSwipe.ClearRequest pendingClear;
     private final WordDeleteGesture wordDelete=new WordDeleteGesture();
     private ClipboardHistory clipboardHistory;
     private boolean clipboardPanel, loginConfirmPanel, translationMode, emojiPanel, computerPanel;
     private final ComputerKeyboard computer=new ComputerKeyboard();
-    private boolean computerWideRendered;
+    private boolean computerWideRendered,computerCompactPanel;
     private boolean manualCase;
-    private boolean layoutPanel;
+    private boolean layoutPanel,languagePickerPanel;
     private String layoutOriginal;
     private CursorWord layoutWord;
     private EditorInfo layoutOrigin;
@@ -273,12 +274,12 @@ public final class AjadiImeService extends InputMethodService {
     private void configureKeyboardFrame(){
         if(keyboardFrame==null)return;
         SharedPreferences prefs=preferences();
-        keyboardFrame.configure(compactLandscape(),prefs.getInt("compactWidth",CompactLayout.DEFAULT_PERCENT),
+        keyboardFrame.configure(compactLandscape()&&!computerPanel,prefs.getInt("compactWidth",CompactLayout.DEFAULT_PERCENT),
                 prefs.getBoolean("compactRight",true));
     }
     @Override public View onCreateInputView() {
         loadAppearance();
-        keyboard = new KeyboardSurface(this, () -> !voiceMode && !holdActive && !clipboardPanel && !loginConfirmPanel && !emojiPanel && !computerPanel && !layoutPanel, this::switchLanguage,()->{cancelDigitPaste();keyboardTouchSequence++;});
+        keyboard = new KeyboardSurface(this, () -> !voiceMode && !holdActive && !clipboardPanel && !loginConfirmPanel && !emojiPanel && !computerPanel && !layoutPanel && !languagePickerPanel && pendingClear==null, this::switchLanguage,this::cancelDigitPaste);
         keyboard.setOrientation(LinearLayout.VERTICAL);
         keyboard.addOnLayoutChangeListener((view,left,top,right,bottom,oldLeft,oldTop,oldRight,oldBottom)->{
             if(computerPanel&&right>left&&shouldUseWideComputer()!=computerWideRendered)
@@ -312,7 +313,7 @@ public final class AjadiImeService extends InputMethodService {
 
     @Override public void onStartInput(EditorInfo attribute, boolean restarting) {
         super.onStartInput(attribute, restarting);
-        cancelHeldKey();clearVoice();clearTranslation();closeComputer();closeLayoutPanel();deleteUndo=null;manualCase=false;editor = attribute;
+        cancelHeldKey();clearVoice();clearTranslation();closeComputer();closeLayoutPanel();languagePickerPanel=false;pendingClear=null;deleteUndo=null;manualCase=false;editor = attribute;
         if(digitPasteText!=null&&(!numericKeyEditor()||!digitPastePackage.equals(attribute.packageName)))cancelDigitPaste();
         clearInlineAutofill();
         loginConfirmPanel=false;
@@ -353,6 +354,7 @@ public final class AjadiImeService extends InputMethodService {
         clipboardPanel = loginConfirmPanel = emojiPanel = false;
         closeComputer();closeLayoutPanel();deleteUndo=null;manualCase=false;
         cancelHeldKey();
+        languagePickerPanel=false;pendingClear=null;
         super.onFinishInputView(finishingInput);
     }
     @Override public void onFinishInput() {
@@ -361,6 +363,7 @@ public final class AjadiImeService extends InputMethodService {
         resetWordSession();
         cancelHeldKey();
         closeComputer();closeLayoutPanel();deleteUndo=null;manualCase=false;
+        languagePickerPanel=false;pendingClear=null;
         super.onFinishInput();
         if (cycle != null) cycle.reset();
         editor = null;
@@ -369,6 +372,10 @@ public final class AjadiImeService extends InputMethodService {
     @Override public void onUpdateSelection(int oldSelStart, int oldSelEnd, int newSelStart,
                                             int newSelEnd, int candidatesStart, int candidatesEnd) {
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd);
+        if(pendingClear!=null&&!pendingClear.matches(editor,getCurrentInputConnection(),newSelStart,newSelEnd,canOfferFieldClear())){
+            pendingClear=null;
+            if(keyboard!=null&&isInputViewShown())render();
+        }
         if(voiceMode&&voiceAnchorStart>=0&&(newSelStart!=voiceAnchorStart||newSelEnd!=voiceAnchorEnd)){
             clearVoice();if(keyboard!=null&&isInputViewShown())render();
         }
@@ -404,16 +411,16 @@ public final class AjadiImeService extends InputMethodService {
     }
     private void showInlineAutofill() {
         if(Build.VERSION.SDK_INT>=30&&systemInline!=null&&keyboard!=null&&!clipboardPanel&&!loginConfirmPanel&&!translationMode&&!voiceMode&&!emojiPanel
-                &&preferences().getBoolean("systemAutofill",true))systemInline.attach(keyboard);
+                &&!languagePickerPanel&&pendingClear==null&&preferences().getBoolean("systemAutofill",true))systemInline.attach(keyboard);
     }
     private void clearInlineAutofill() {
         if(Build.VERSION.SDK_INT>=30&&systemInline!=null)systemInline.clear();
     }
     @Override public void onWindowHidden() {
-        clearVoice();clearTranslation();cancelDigitPaste();cancelHeldKey();super.onWindowHidden();
+        languagePickerPanel=false;pendingClear=null;clearVoice();clearTranslation();cancelDigitPaste();cancelHeldKey();super.onWindowHidden();
     }
     @Override public void onUnbindInput() {
-        clearVoice();clearTranslation();cancelDigitPaste();cancelHeldKey();super.onUnbindInput();
+        languagePickerPanel=false;pendingClear=null;clearVoice();clearTranslation();cancelDigitPaste();cancelHeldKey();super.onUnbindInput();
     }
     @Override public boolean onEvaluateFullscreenMode() { return false; }
 
@@ -439,8 +446,10 @@ public final class AjadiImeService extends InputMethodService {
         styleKey(k, kind);
         k.setOnClickListener(v -> {wordDelete.clear();action.run();});
         int h = Math.max(40, Math.min(64, preferences().getInt("height", 48)));
-        if (getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE)
-            h = Math.min(h, 36);
+        Configuration config=getResources().getConfiguration();
+        if(computerPanel&&computerCompactPanel)h=config.orientation==Configuration.ORIENTATION_LANDSCAPE?27:34;
+        else if (config.orientation == Configuration.ORIENTATION_LANDSCAPE)
+            h = computerPanel?ComputerKeyboard.landscapeKeyHeight(config.screenHeightDp):Math.min(h,36);
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(h), weight);
         p.setMargins(dp(1.5f), dp(2), dp(1.5f), dp(2));
         row.addView(k,p);
@@ -622,24 +631,22 @@ public final class AjadiImeService extends InputMethodService {
             }
         });
     }
-    /** Hold repeats characters, then words. Only three short taps can clear a text field. */
+    /** Taps never clear a field; an upward swipe opens a separate confirmation. */
     private void attachRepeatDelete(KeyButton key) {
-        key.setContentDescription(localToolsEligible()
-                ? "Delete; hold for characters, then words; three quick taps to clear field"
+        key.setContentDescription(canOfferFieldClear()
+                ? "Delete; hold for characters, then words; swipe up for a clear confirmation"
                 : "Delete; hold to repeat");
         key.setOnClickListener(v->tapDelete());
         key.setOnLongClickListener(v->{delete();return true;});
         key.setOnTouchListener(new View.OnTouchListener() {
             private final BackspacePress press=new BackspacePress();
-            private final TripleDeleteGesture triple=new TripleDeleteGesture();
             private float downX,downY;
             private int swipe;
             private boolean moved;
             private long epoch;
             private EditorInfo origin;
             private InputConnection originConnection;
-            private boolean inDraft,tripleMode;
-            private int tapStart,tapEnd;
+            private boolean inDraft;
             private boolean valid(){
                 return press.active()&&epoch==touchEpoch&&key.isAttachedToWindow()&&isInputViewShown()
                         &&origin!=null&&editor==origin&&translationMode==inDraft
@@ -647,7 +654,7 @@ public final class AjadiImeService extends InputMethodService {
             }
             private final Runnable wordHold=()->{
                 if(valid()&&press.canTryWord()&&tryDeleteWord(press.down())){
-                    triple.clear();press.wordDone();holdActive=true;touchHandler.removeCallbacks(this.repeat);
+                    press.wordDone();holdActive=true;touchHandler.removeCallbacks(this.repeat);
                 }
             };
             private final Runnable repeat=new Runnable() {
@@ -656,7 +663,7 @@ public final class AjadiImeService extends InputMethodService {
                     long now=android.os.SystemClock.uptimeMillis();
                     BackspacePress.Repeat action=press.repeat(now);
                     if(action==BackspacePress.Repeat.NONE)return;
-                    triple.clear();holdActive=true;
+                    holdActive=true;
                     if(action==BackspacePress.Repeat.WORD)repeatDeleteWord(originConnection,inDraft);
                     else delete();
                     if(valid())touchHandler.postDelayed(this,press.nextDelay(now));
@@ -674,18 +681,17 @@ public final class AjadiImeService extends InputMethodService {
                         key.getParent().requestDisallowInterceptTouchEvent(true);
                         swipe=0;moved=false;
                         cancelHeldKey();epoch=touchEpoch;origin=editor;originConnection=getCurrentInputConnection();inDraft=translationMode;
-                        tripleMode=localToolsEligible();if(!tripleMode)triple.clear();
-                        tapStart=inDraft?translationDraft.length():selectionStart;
-                        tapEnd=inDraft?translationDraft.length():selectionEnd;
-                        press.begin(android.os.SystemClock.uptimeMillis(),inDraft||tripleMode&&editorEligible());downX=event.getRawX();downY=event.getRawY();
+                        press.begin(android.os.SystemClock.uptimeMillis(),inDraft||localToolsEligible()&&editorEligible());
+                        downX=event.getRawX();downY=event.getRawY();
                         key.setPressed(true);touchHandler.postDelayed(wordHold,WordDeleteGesture.HOLD_MS);
                         touchHandler.postDelayed(repeat,BackspacePress.REPEAT_MS);
                         return true;
                     case MotionEvent.ACTION_MOVE:
                         float dx=event.getRawX()-downX,dy=event.getRawY()-downY;
                         if(!moved&&(Math.abs(dx)>dp(12)||Math.abs(dy)>dp(12))){
-                            moved=true;swipe=valid()&&!holdActive&&Math.abs(dx)>Math.abs(dy)*1.5f?(dx>0?1:-1):0;
-                            triple.clear();wordDelete.clear();press.cancel();
+                            moved=true;
+                            swipe=valid()&&!holdActive?BackspaceSwipe.direction(dx,dy,canOfferFieldClear()):BackspaceSwipe.NONE;
+                            wordDelete.clear();press.cancel();
                             touchHandler.removeCallbacks(repeat);touchHandler.removeCallbacks(wordHold);
                             key.setPressed(false);
                         }
@@ -693,47 +699,68 @@ public final class AjadiImeService extends InputMethodService {
                     case MotionEvent.ACTION_UP:
                         float finalDx=event.getRawX()-downX,finalDy=event.getRawY()-downY;
                         if(moved){
-                            boolean act=swipe!=0&&epoch==touchEpoch&&key.isAttachedToWindow()&&isInputViewShown()
-                                    &&origin==editor&&originConnection==getCurrentInputConnection()
-                                    &&Math.abs(finalDx)>=dp(18)&&Math.abs(finalDx)>Math.abs(finalDy)*1.5f
-                                    &&(finalDx>0?1:-1)==swipe;
-                            int direction=swipe;InputConnection c=originConnection;boolean draft=inDraft;stop();
-                            if(act)swipeBackspace(direction,c,draft);return true;
+                            boolean act=epoch==touchEpoch&&key.isAttachedToWindow()&&isInputViewShown()
+                                    &&origin==editor&&originConnection==getCurrentInputConnection()&&translationMode==inDraft
+                                    &&BackspaceSwipe.complete(swipe,finalDx,finalDy,dp(18),dp(34),canOfferFieldClear());
+                            int direction=swipe;InputConnection c=originConnection;boolean draft=inDraft;
+                            EditorInfo target=origin;
+                            stop();
+                            if(act){
+                                if(direction==BackspaceSwipe.UP)openFieldClear(target,c);
+                                else swipeBackspace(direction,c,draft);
+                            }
+                            return true;
                         }
-                        boolean tap=valid()&&press.release();
-                        // A tap that undoes autocorrection is never one of the three clear taps.
-                        boolean clearByTriple=tap&&tripleMode&&undoCorrection==null
-                                &&(inDraft?translationDraft.length()==tapStart:selectionStart==tapStart&&selectionEnd==tapEnd)
-                                &&triple.tap(press.down(),android.os.SystemClock.uptimeMillis(),keyboardTouchSequence,
-                                        origin,originConnection,inDraft,tapStart,tapEnd);
-                        if(!tap||!tripleMode||undoCorrection!=null)triple.clear();
-                        InputConnection activeConnection=originConnection;boolean draft=inDraft;
+                        boolean tap=Math.abs(finalDx)<=dp(12)&&Math.abs(finalDy)<=dp(12)&&valid()&&press.release();
                         stop();
-                        if(clearByTriple)clearCurrentField(activeConnection,draft);
-                        else if(tap)key.performClick();
+                        if(tap)key.performClick();
                         return true;
                     case MotionEvent.ACTION_CANCEL:case MotionEvent.ACTION_POINTER_DOWN:
-                        triple.clear();wordDelete.clear();stop();return true;
+                        wordDelete.clear();stop();return true;
                     default:return true;
                 }
             }
         });
     }
-    /** Select through only the captured editor connection; never read/cache editor text. */
-    private void clearCurrentField(InputConnection connection,boolean inDraft){
+    private boolean canOfferFieldClear(){
+        return !translationMode&&localToolsEligible();
+    }
+    private void openFieldClear(EditorInfo target,InputConnection connection){
+        if(target==null||target!=editor||connection==null||connection!=getCurrentInputConnection()
+                ||!canOfferFieldClear()||selectionStart<0||selectionEnd<0)return;
+        pendingClear=new BackspaceSwipe.ClearRequest(target,connection,selectionStart,selectionEnd);
+        render();
+    }
+    private void renderClearFieldConfirm(){
+        boolean ru=language==KeyLayout.Language.RU,he=language==KeyLayout.Language.HE;
+        LinearLayout heading=row();
+        android.widget.TextView title=new android.widget.TextView(this);
+        title.setText(ru?"Очистить всё?":he?"למחוק את כל הטקסט?":"Clear all text?");
+        title.setTextSize(17);title.setTextColor(palette.text);title.setGravity(Gravity.CENTER);
+        heading.addView(title,new LinearLayout.LayoutParams(-1,dp(46)));
+        LinearLayout actions=row();
+        String cancel=ru?"Отмена":he?"ביטול":"Cancel";
+        String clear=ru?"Очистить":he?"מחיקה":"Clear";
+        key(actions,cancel,cancel,1,ACTION,16,()->dismissFieldClear(false));
+        key(actions,clear,clear,1,ACCENT,16,()->dismissFieldClear(true));
+    }
+    private void dismissFieldClear(boolean confirmed){
+        BackspaceSwipe.ClearRequest request=pendingClear;
+        pendingClear=null;
+        InputConnection connection=getCurrentInputConnection();
+        if(confirmed&&request!=null&&request.matches(editor,connection,selectionStart,selectionEnd,
+                isInputViewShown()&&canOfferFieldClear()))clearCurrentField(connection);
+        render();
+    }
+    /** Only the confirmed current editor; never read, cache, or copy field contents. */
+    private void clearCurrentField(InputConnection connection){
         deleteUndo=null;
         cancelDigitPaste();resetWordSession();recordInteraction();
-        if(inDraft){
-            draftDeleted=null;translationDraft.setLength(0);draftChanged();return;
-        }
-        if(connection==null||connection!=getCurrentInputConnection())return;
         boolean batch=connection.beginBatchEdit();
         try{
-            if(connection.performContextMenuAction(android.R.id.selectAll)){
-                connection.commitText("",1);
-            }
+            if(connection.performContextMenuAction(android.R.id.selectAll))connection.commitText("",1);
         }finally{if(batch)connection.endBatchEdit();}
-        selectionStart=selectionEnd=-1;refreshSuggestions();
+        selectionStart=selectionEnd=-1;
     }
     private void renderClipboardToolbar() {
         LinearLayout toolbar = row();
@@ -1583,7 +1610,7 @@ public final class AjadiImeService extends InputMethodService {
             if(next!=shifted){shifted=next;lastShift=0;refreshShiftState();}
         }catch(RuntimeException unavailable){/* Editor cannot provide context; keep manual input. */}
     }
-    private void closeComputer(){computerPanel=false;computer.reset();}
+    private void closeComputer(){computerPanel=false;computerCompactPanel=false;computer.reset();}
     private void openComputer(){
         if(translationMode||voiceMode||!preferences().getBoolean("showComputer",false)||getCurrentInputConnection()==null)return;
         resetWordSession();computer.reset();computerPanel=true;render();
@@ -1609,9 +1636,11 @@ public final class AjadiImeService extends InputMethodService {
     private boolean shouldUseWideComputer(){
         Configuration config=getResources().getConfiguration();
         int width=config.screenWidthDp;
-        if(keyboard!=null&&keyboard.getWidth()>0)
-            width=Math.min(width,Math.round(keyboard.getWidth()/getResources().getDisplayMetrics().density));
-        return ComputerKeyboard.wideLayout(width,config.screenHeightDp);
+        if(keyboardFrame!=null&&keyboardFrame.getWidth()>0){
+            int usable=keyboardFrame.getWidth()-keyboardFrame.getPaddingLeft()-keyboardFrame.getPaddingRight();
+            if(usable>0)width=Math.min(width,Math.round(usable/getResources().getDisplayMetrics().density));
+        }
+        return ComputerKeyboard.wideLayout(width,config.screenHeightDp,config.orientation==Configuration.ORIENTATION_LANDSCAPE);
     }
     private void renderWideComputer(){
         LinearLayout fn=row();
@@ -1642,12 +1671,14 @@ public final class AjadiImeService extends InputMethodService {
     }
     private void renderComputer(){
         computerWideRendered=shouldUseWideComputer();
+        if(computerCompactPanel){renderCompactComputer();return;}
         if(computerWideRendered){renderWideComputer();return;}
         LinearLayout top=row();
         key(top,"ABC","Return to normal keyboard",1.1f,ACTION,12,()->{closeComputer();render();});
         computerPage(top,"QWERTY","Developer letters and numbers",ComputerKeyboard.QWERTY,1.75f);
         computerPage(top,"F1–12","Developer function keys",ComputerKeyboard.FUNCTIONS,1.3f);
         computerPage(top,"#+=","Developer symbols",ComputerKeyboard.SYMBOLS,1.1f);
+        addCompactComputerToggle(top);
 
         LinearLayout modifiers=row();
         computerKey(modifiers,"Esc",KeyEvent.KEYCODE_ESCAPE,0,1);
@@ -1677,6 +1708,31 @@ public final class AjadiImeService extends InputMethodService {
         }
         renderComputerBottom(false);
     }
+    private void addCompactComputerToggle(LinearLayout row){
+        String label=language==KeyLayout.Language.RU?"Панель":language==KeyLayout.Language.HE?"סרגל":"Panel";
+        String description=language==KeyLayout.Language.RU?"Открыть компактную панель разработчика"
+                :language==KeyLayout.Language.HE?"פתיחת סרגל מפתחים קומפקטי":"Open compact developer toolbar";
+        key(row,label,description,1.25f,ACTION,11,()->{computerCompactPanel=true;render();});
+    }
+    private void renderCompactComputer(){
+        LinearLayout top=row(),bottom=row();
+        computerKeys(top,new String[]{"Esc","/","-","Home","↑","End","PgUp"},
+                new int[]{KeyEvent.KEYCODE_ESCAPE,KeyEvent.KEYCODE_SLASH,KeyEvent.KEYCODE_MINUS,
+                        KeyEvent.KEYCODE_MOVE_HOME,KeyEvent.KEYCODE_DPAD_UP,KeyEvent.KEYCODE_MOVE_END,KeyEvent.KEYCODE_PAGE_UP});
+        String keyboardLabel=language==KeyLayout.Language.RU?"Вернуться к клавиатуре разработчика"
+                :language==KeyLayout.Language.HE?"חזרה למקלדת המפתחים":"Return to developer keyboard";
+        KeyButton full=key(top,"",keyboardLabel,1,ACTION,15,()->{computerCompactPanel=false;render();});
+        full.setIcon(KeyButton.Icon.COMPUTER);
+        computerKey(bottom,"Tab",KeyEvent.KEYCODE_TAB,0,1);
+        computerModifier(bottom,"Ctrl",ComputerKeyboard.CTRL);
+        computerModifier(bottom,"Alt",ComputerKeyboard.ALT);
+        computerKeys(bottom,new String[]{"←","↓","→","PgDn"},new int[]{KeyEvent.KEYCODE_DPAD_LEFT,
+                KeyEvent.KEYCODE_DPAD_DOWN,KeyEvent.KEYCODE_DPAD_RIGHT,KeyEvent.KEYCODE_PAGE_DOWN});
+        String settings=language==KeyLayout.Language.RU?"Настройки клавиатуры"
+                :language==KeyLayout.Language.HE?"הגדרות המקלדת":"Keyboard settings";
+        key(bottom,"⚙︎",settings,1,ACTION,17,()->startActivity(new android.content.Intent(this,SettingsActivity.class)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)));
+    }
     private LinearLayout computerSubRow(){
         LinearLayout strip=new LinearLayout(this);
         strip.setOrientation(LinearLayout.HORIZONTAL);
@@ -1693,6 +1749,7 @@ public final class AjadiImeService extends InputMethodService {
             computerModifier(base,"Alt",ComputerKeyboard.ALT);
             computerKey(base,"Space",KeyEvent.KEYCODE_SPACE,0,4);
             computerKey(base,"Ins",KeyEvent.KEYCODE_INSERT,0,1);
+            addCompactComputerToggle(base);
         }else{
             computerKey(base,"Space",KeyEvent.KEYCODE_SPACE,0,2.5f);
             if(computer.page!=ComputerKeyboard.QWERTY)computerKey(base,"⌫",KeyEvent.KEYCODE_DEL,0,1);
@@ -1715,7 +1772,10 @@ public final class AjadiImeService extends InputMethodService {
     private void computerArrow(LinearLayout row,String label,int code){
         KeyButton button=key(row,label,label,1,ACTION,15,()->sendComputerKey(code,0));
         LinearLayout.LayoutParams size=(LinearLayout.LayoutParams)button.getLayoutParams();
-        size.height=dp(27);size.topMargin=size.bottomMargin=dp(1);
+        Configuration config=getResources().getConfiguration();
+        size.height=dp(config.orientation==Configuration.ORIENTATION_LANDSCAPE
+                ?ComputerKeyboard.landscapeArrowHeight(config.screenHeightDp):27);
+        size.topMargin=size.bottomMargin=dp(1);
         button.setLayoutParams(size);
     }
     private void sendComputerKey(int code,int extra){
@@ -1751,11 +1811,14 @@ public final class AjadiImeService extends InputMethodService {
     private void render() {
         wordDelete.clear();
         if (keyboard == null) return;
+        configureKeyboardFrame();
         clipboardPanel = loginConfirmPanel = emojiPanel = false;
         cancelHeldKey();
         keyboard.removeAllViews();shiftKey=null;
         if(voiceMode){renderVoicePanel();return;}
         if(computerPanel){renderComputer();return;}
+        if(languagePickerPanel){renderLanguagePicker();return;}
+        if(pendingClear!=null){renderClearFieldConfirm();return;}
         if(layoutPanel){KeyLayout.Language from=CorrectionEngine.detectScript(layoutOriginal);if(from!=null){renderLayoutPanel(from);return;}closeLayoutPanel();}
         updateAutoCapitalization();
         if(translationMode)renderTranslationToolbar();else{renderClipboardToolbar();refreshSuggestions();}
@@ -1808,12 +1871,22 @@ public final class AjadiImeService extends InputMethodService {
         }
         punctuation(bottom, ",", "Comma", new String[]{"!", "?", ";", ":", "-", "@"});
         boolean voiceHold=localToolsEligible()&&!translationMode&&preferences().getBoolean("showVoice",true);
+        boolean directLanguageKey=!symbols&&!translationMode;
+        float spaceWeight=(globeVisible||computerVisible)?4.55f:5.6f;
         KeyButton space=key(bottom,"‹ "+language.display+" ›",voiceHold?"Space; swipe for language; hold for voice":"Space; swipe to change language",
-                (globeVisible||computerVisible)?4.55f:5.6f,KEY,14,()->input(" "));
+                spaceWeight-(directLanguageKey?1.05f:0),KEY,14,()->input(" "));
         if(voiceHold){
             space.setCornerMic(true,palette.hint);
             space.setPadding(dp(15),0,dp(15),0);
             attachHold(space,null,this::openVoice);
+        }
+        if(directLanguageKey){
+            String description=language==KeyLayout.Language.RU?"Сменить язык; удержание — список языков"
+                    :language==KeyLayout.Language.HE?"החלפת שפה; לחיצה ארוכה לרשימת שפות"
+                    :"Switch language; hold for language list";
+            KeyButton direct=key(bottom,language.name(),description+"; "+language.display,
+                    1.05f,ACTION,13,()->switchLanguage(1));
+            attachHold(direct,null,this::openLanguagePicker);
         }
         punctuation(bottom, ".", "Period", new String[]{"?", "!", "…", ":", ";", "'"});
         KeyButton enter=key(bottom,"",enterDescription(),1.5f,ACCENT,17,this::enter);
@@ -1834,6 +1907,50 @@ public final class AjadiImeService extends InputMethodService {
             }
         }
         refreshShiftIcon();
+    }
+    private void openLanguagePicker() {
+        if(symbols||translationMode||!isInputViewShown())return;
+        languagePickerPanel=true;
+        render();
+    }
+    private void closeLanguagePicker() {
+        languagePickerPanel=false;
+        render();
+    }
+    private void renderLanguagePicker() {
+        boolean ru=language==KeyLayout.Language.RU, he=language==KeyLayout.Language.HE;
+        LinearLayout header=row();
+        key(header,"←",ru?"Закрыть список языков":he?"סגירת רשימת השפות":"Close language list",
+                1,ACTION,17,this::closeLanguagePicker);
+        android.widget.TextView title=new android.widget.TextView(this);
+        title.setText(ru?"Язык ввода":he?"שפת קלט":"Input language");
+        title.setTextSize(16);title.setTextColor(palette.text);title.setGravity(Gravity.CENTER);
+        header.addView(title,new LinearLayout.LayoutParams(0,dp(36),4));
+        // All three built-in layouts remain available without a separate dictionary pack.
+        for(KeyLayout.Language target:KeyLayout.Language.values()){
+            boolean active=target==language;
+            KeyButton item=key(row(),(active?"✓  ":"")+target.display,
+                    target.display+(active?(ru?", выбран":he?", נבחרה":", selected"):""),1,
+                    active?ACCENT:KEY,16,()->{
+                languagePickerPanel=false;
+                if(target!=language){
+                    resetWordSession();selectLayout(target);manualCase=false;
+                }
+                render();
+            });
+            item.setSelected(active);
+        }
+    }
+    @Override public boolean onKeyDown(int keyCode,KeyEvent event) {
+        if(keyCode==KeyEvent.KEYCODE_BACK&&(languagePickerPanel||pendingClear!=null))return true;
+        return super.onKeyDown(keyCode,event);
+    }
+    @Override public boolean onKeyUp(int keyCode,KeyEvent event) {
+        if(keyCode==KeyEvent.KEYCODE_BACK){
+            if(languagePickerPanel){closeLanguagePicker();return true;}
+            if(pendingClear!=null){dismissFieldClear(false);return true;}
+        }
+        return super.onKeyUp(keyCode,event);
     }
     private void switchLanguage(int direction) {
         resetWordSession();
