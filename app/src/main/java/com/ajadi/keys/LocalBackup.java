@@ -27,7 +27,8 @@ final class LocalBackup {
     static JSONObject create(Context context)throws JSONException{
         JSONObject doc=new JSONObject(),settings=new JSONObject();
         SharedPreferences prefs=context.getSharedPreferences("appearance",Context.MODE_PRIVATE);
-        for(Map.Entry<String,?> e:prefs.getAll().entrySet())if(validSetting(e.getKey(),e.getValue()))settings.put(e.getKey(),e.getValue());
+        for(Map.Entry<String,?> e:prefs.getAll().entrySet())
+            if(!legacyBackspaceSetting(e.getKey())&&validSetting(e.getKey(),e.getValue()))settings.put(e.getKey(),e.getValue());
         PersonalEntries entries=new PersonalEntries(context);
         SuggestionRepository repo=SuggestionRepository.get(context);
         doc.put("version",1);doc.put("settings",settings);
@@ -35,6 +36,9 @@ final class LocalBackup {
         doc.put("learning",new JSONObject(repo.learnedSnapshot()));doc.put("blocked",new JSONArray(repo.blockedWords()));
         doc.put("emojiUsage",new EmojiCatalog(context).exportUsage());
         return doc;
+    }
+    private static boolean legacyBackspaceSetting(String key){
+        return BackspacePress.CLEAR_PREF.equals(key)||BackspacePress.MODE_PREF.equals(key);
     }
     static boolean validSetting(String key,Object value){
         if(BOOLEANS.contains(key))return value instanceof Boolean;
@@ -108,7 +112,7 @@ final class LocalBackup {
         for(String key:Arrays.asList("customBackground","customKey","customText","customAccent"))edit.remove(key);
         Iterator<String> keys=settings.keys();
         while(keys.hasNext()){
-            String k=keys.next();Object v=settings.get(k);
+            String k=keys.next();if(legacyBackspaceSetting(k))continue;Object v=settings.get(k);
             if(v instanceof Boolean)edit.putBoolean(k,(Boolean)v);
             else if(v instanceof Integer)edit.putInt(k,(Integer)v);
             else edit.putString(k,(String)v);

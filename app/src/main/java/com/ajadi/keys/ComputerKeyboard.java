@@ -5,12 +5,13 @@ import android.view.KeyEvent;
 /** One-shot local modifier state. No held native event survives a key dispatch. */
 final class ComputerKeyboard {
     static final int CTRL=1,ALT=2,SHIFT=4;
+    static final int QWERTY=0, FUNCTIONS=1, SYMBOLS=2;
     private int modifiers;
     int page;
     void toggle(int flag){modifiers^=flag;}
     boolean armed(int flag){return (modifiers&flag)!=0;}
     int consume(){int result=modifiers;modifiers=0;return result;}
-    void reset(){modifiers=0;page=0;}
+    void reset(){modifiers=0;page=QWERTY;}
     static boolean wideLayout(int availableWidthDp,int availableHeightDp){return availableWidthDp>=600&&availableHeightDp>=480;}
     static int meta(int flags){
         return ((flags&CTRL)!=0?KeyEvent.META_CTRL_ON|KeyEvent.META_CTRL_LEFT_ON:0)

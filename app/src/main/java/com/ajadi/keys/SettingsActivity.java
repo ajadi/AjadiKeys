@@ -124,28 +124,21 @@ public final class SettingsActivity extends Activity {
         button("Голос",()->showPage("voice"));
         button("Перевод",()->showPage("translation"));
         button("ИИ",()->showPage("ai"));
-        text("0.10.5 • Без телеметрии и доступа клавиатуры к сети",14);
+        String version="";
+        try {
+            version=getPackageManager().getPackageInfo(getPackageName(),0).versionName;
+        } catch (android.content.pm.PackageManager.NameNotFoundException ignored) {
+            // Show the privacy notice even if package metadata is unavailable.
+        }
+        text((version==null||version.isEmpty()?"":version+" • ")+"Без телеметрии и доступа клавиатуры к сети",14);
         button("Версии и обновления",()->openDownload("https://github.com/ajadi/AjadiKeys/releases"));
     }
     private void showInput(SharedPreferences prefs){
         toggle(prefs,"autoCapitalize","Заглавная буква в начале предложения",false);
         text("Удаление",22);
         toggle(prefs,"doubleDeleteWord","Удалять слово: тап Backspace, затем короткое удержание",true);
-        text("Жест Backspace для очистки всего поля",16);
-        boolean tripleClear=BackspacePress.TRIPLE_MODE.equals(prefs.getString(BackspacePress.MODE_PREF,BackspacePress.HOLD_MODE));
-        spinner(new String[]{"Длительное удержание","Три быстрых нажатия"},tripleClear?1:0,
-                i->prefs.edit().putString(BackspacePress.MODE_PREF,i==1?BackspacePress.TRIPLE_MODE:BackspacePress.HOLD_MODE).apply());
-        text("Задержка очистки удержанием",16);
-        int clearDelay=BackspacePress.clearDelay(prefs.getInt(BackspacePress.CLEAR_PREF,BackspacePress.DEFAULT_CLEAR_MS));
-        String[] clearLabels=new String[BackspacePress.CLEAR_OPTIONS_MS.length];
-        int clearIndex=0;
-        for(int i=0;i<clearLabels.length;i++){
-            int value=BackspacePress.CLEAR_OPTIONS_MS[i];
-            clearLabels[i]=value+" мс";
-            if(value==clearDelay)clearIndex=i;
-        }
-        spinner(clearLabels,clearIndex,i->prefs.edit().putInt(BackspacePress.CLEAR_PREF,BackspacePress.CLEAR_OPTIONS_MS[i]).apply());
-        text("Тройной тап или удержание до порога — очистка. Тап + удержание — слово.",14);
+        text("Удержание Backspace: сначала по символам, через 2 секунды — по словам.",14);
+        text("Три быстрых нажатия Backspace очищают обычное текстовое поле.",14);
         text("Буфер обмена",22);
         Switch history = new Switch(this);
         history.setText("Недавние элементы (только в памяти)");

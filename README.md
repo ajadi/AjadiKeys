@@ -2,15 +2,16 @@
 
 A compact Android keyboard for Russian, English and Hebrew, designed for offline typing and local personalization. The main keyboard is less than 1 MB and has no internet permission, telemetry or account requirement.
 
-**[Download APK 0.10.5](https://github.com/ajadi/AjadiKeys/releases/download/v0.10.5/AjadiKeys-0.10.5-debug.apk)** · [All releases](https://github.com/ajadi/AjadiKeys/releases) · [Инструкция на русском](INSTALL-RU.md)
+**[Download APK 0.10.6](https://github.com/ajadi/AjadiKeys/releases/download/v0.10.6/AjadiKeys-0.10.6-debug.apk)** · [All releases](https://github.com/ajadi/AjadiKeys/releases) · [Инструкция на русском](INSTALL-RU.md)
 
 ## Features
 
 - On-device word suggestions, contextual autocorrection, optional sentence capitalization, personal dictionary and learning.
 - Three languages, swipe on the spacebar to switch, optional language key and number row.
-- Emoji search in Russian and English, contextual suggestions and frequently used emoji.
+- Emoji search in Russian and English, contextual suggestions and a separate frequently used row when style learning is enabled.
 - Clipboard history, saved phrases, text shortcuts, layout correction and settings export/import.
-- Configurable Backspace gestures and optional PC keys (Ctrl, Alt, Esc, function keys, arrows); expanded layout for tablets.
+- Enlarged key preview; hold Backspace to delete characters, then words after two seconds; three quick taps clear ordinary text fields.
+- Optional developer layout: QWERTY, direct function and symbol tabs, and a right-side arrow cluster; full PC layout on tablets.
 - Light, dark, system, Material You, custom colors and experimental translucent themes.
 - Optional offline voice input and translation; separate optional AI companion.
 
@@ -29,7 +30,7 @@ Install only the modules you need. The keyboard and each add-on update independe
 
 | Component | Download |
 | --- | --- |
-| Keyboard | [APK 0.10.5](https://github.com/ajadi/AjadiKeys/releases/download/v0.10.5/AjadiKeys-0.10.5-debug.apk) |
+| Keyboard | [APK 0.10.6](https://github.com/ajadi/AjadiKeys/releases/download/v0.10.6/AjadiKeys-0.10.6-debug.apk) |
 | Russian dictionary | [APK 1.1.0](https://github.com/ajadi/AjadiKeys/releases/download/language-packs-v2/AjadiKeys-language-ru-1.1.0.apk) |
 | English dictionary | [APK 1.0.0](https://github.com/ajadi/AjadiKeys/releases/download/language-packs-v1/AjadiKeys-language-en-1.0.0.apk) |
 | Hebrew dictionary | [APK 1.0.0](https://github.com/ajadi/AjadiKeys/releases/download/language-packs-v1/AjadiKeys-language-he-1.0.0.apk) |

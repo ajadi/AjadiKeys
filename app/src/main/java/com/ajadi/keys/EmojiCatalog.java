@@ -40,6 +40,22 @@ final class EmojiCatalog {
         if(personal)result.sort((a,b)->Long.compare(score(b),score(a)));
         return result;
     }
+    List<String> frequent(boolean personal){
+        if(!personal)return Collections.emptyList();
+        load();
+        return frequentFrom(keywords.keySet(),emoji->usage.getInt("n:"+emoji,0),emoji->usage.getLong("t:"+emoji,0));
+    }
+    /** At most eight previously used items; higher counts win, then more recent use. */
+    static List<String> frequentFrom(Collection<String> known,java.util.function.ToIntFunction<String> count,
+                                     java.util.function.ToLongFunction<String> time){
+        List<String> result=new ArrayList<>();
+        for(String emoji:known)if(count.applyAsInt(emoji)>0)result.add(emoji);
+        result.sort((a,b)->{
+            int n=Integer.compare(count.applyAsInt(b),count.applyAsInt(a));
+            return n!=0?n:Long.compare(time.applyAsLong(b),time.applyAsLong(a));
+        });
+        return new ArrayList<>(result.subList(0,Math.min(8,result.size())));
+    }
     private long score(String emoji){
         long when=usage.getLong("t:"+emoji,0);
         long age=Math.max(0,(System.currentTimeMillis()-when)/3600000);

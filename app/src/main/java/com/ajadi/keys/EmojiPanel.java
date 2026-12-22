@@ -8,7 +8,7 @@ import android.widget.*;
 import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 
-/** Local emoji picker: Unicode text, no network, no tracking or persisted selection history. */
+/** Local emoji picker. The optional frequent row uses only the catalog’s existing local counts. */
 final class EmojiPanel {
     private static final String[][] GROUPS={
         {"\ud83d\ude00","Лица","\ud83d\ude00 \ud83d\ude03 \ud83d\ude04 \ud83d\ude01 \ud83d\ude06 \ud83d\ude05 \ud83d\ude02 \ud83e\udd23 \ud83d\ude42 \ud83d\ude43 \ud83d\ude09 \ud83d\ude0a \ud83d\ude07 \ud83e\udd70 \ud83d\ude0d \ud83e\udd29 \ud83d\ude18 \ud83d\ude17 \ud83d\ude1a \ud83d\ude19 \ud83d\ude0b \ud83d\ude1b \ud83d\ude1c \ud83e\udd2a \ud83d\ude1d \ud83e\udd11 \ud83e\udd17 \ud83e\udd2d \ud83e\udd2b \ud83e\udd14 \ud83e\udee1 \ud83e\udd10 \ud83e\udd28 \ud83d\ude10 \ud83d\ude11 \ud83d\ude36 \ud83d\ude0f \ud83d\ude12 \ud83d\ude44 \ud83d\ude2c \ud83d\ude2e‍\ud83d\udca8 \ud83e\udd25 \ud83d\ude0c \ud83d\ude14 \ud83d\ude2a \ud83e\udd24 \ud83d\ude34 \ud83d\ude37 \ud83e\udd12 \ud83e\udd15 \ud83e\udd22 \ud83e\udd2e \ud83e\udd27 \ud83e\udd75 \ud83e\udd76 \ud83e\udd74 \ud83d\ude35 \ud83e\udd2f \ud83d\ude33 \ud83e\udd7a \ud83d\ude22 \ud83d\ude2d \ud83d\ude24 \ud83d\ude20 \ud83d\ude21 \ud83e\udd2c \ud83d\ude31 \ud83d\ude28 \ud83d\ude30 \ud83d\ude25 \ud83d\ude13 \ud83e\udd13 \ud83d\ude0e \ud83e\uddd0 \ud83e\udd20 \ud83e\udd73 \ud83d\ude08 \ud83d\udc7b \ud83d\udc80"},
@@ -21,6 +21,7 @@ final class EmojiPanel {
     };
     private final Context context;
     private final KeyboardPalette palette;
+    private LinearLayout frequentRow;
     EmojiPanel(Context context,KeyboardPalette palette){this.context=context;this.palette=palette;}
     private int dp(float n){return Math.round(n*context.getResources().getDisplayMetrics().density);}
     private void style(TextView v,int color){
@@ -34,7 +35,23 @@ final class EmojiPanel {
     private void add(LinearLayout row,View v,float weight,int height){
         LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,dp(height),weight);p.setMargins(dp(2),dp(2),dp(2),dp(2));row.addView(v,p);
     }
-    LinearLayout create(int category,int gridHeight,String title,Runnable close,Runnable erase,IntConsumer chooseGroup,Consumer<String> insert,Runnable search,java.util.function.Function<java.util.List<String>,java.util.List<String>> rank){
+    void updateFrequent(java.util.List<String> items,String empty,Consumer<String> insert) {
+        if(frequentRow==null)return;
+        frequentRow.removeAllViews();
+        if(items.isEmpty()){
+            TextView hint=new TextView(context);hint.setText(empty);hint.setTextSize(12);
+            hint.setTextColor(palette.text);hint.setGravity(Gravity.CENTER);
+            add(frequentRow,hint,1,38);
+            return;
+        }
+        for(int i=0;i<8;i++){
+            if(i<items.size()){
+                String emoji=items.get(i);
+                add(frequentRow,button(emoji,emoji,24,palette.key,()->insert.accept(emoji)),1,38);
+            }else add(frequentRow,new View(context),1,38);
+        }
+    }
+    LinearLayout create(int category,int gridHeight,String title,Runnable close,Runnable erase,IntConsumer chooseGroup,Consumer<String> insert,Runnable search,java.util.function.Function<java.util.List<String>,java.util.List<String>> rank,String frequentTitle){
         int group=Math.max(0,Math.min(GROUPS.length-1,category));
         LinearLayout root=new LinearLayout(context);root.setOrientation(LinearLayout.VERTICAL);root.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
         LinearLayout header=new LinearLayout(context);header.setGravity(Gravity.CENTER_VERTICAL);
@@ -43,6 +60,13 @@ final class EmojiPanel {
         add(header,heading,3,34);
         add(header,button("⌕","Поиск эмодзи",22,palette.action,search),1,34);
         add(header,button("\u232b","Delete one character",17,palette.action,erase),1,34);root.addView(header);
+        TextView frequentLabel=new TextView(context);frequentLabel.setText(frequentTitle);
+        frequentLabel.setTextSize(12);frequentLabel.setTextColor(palette.text);
+        frequentLabel.setGravity(Gravity.CENTER);
+        if(android.os.Build.VERSION.SDK_INT>=28)frequentLabel.setAccessibilityHeading(true);
+        root.addView(frequentLabel);
+        frequentRow=new LinearLayout(context);
+        root.addView(frequentRow);
         LinearLayout tabs=new LinearLayout(context);
         for(int i=0;i<GROUPS.length;i++){
             final int index=i;boolean chosen=i==group;

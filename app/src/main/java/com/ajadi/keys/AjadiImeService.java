@@ -49,6 +49,7 @@ public final class AjadiImeService extends InputMethodService {
     private long digitPasteDeadline;
     private final Runnable digitPasteStep=this::sendNextPastedDigit;
     private AlternatePopup alternatePopup;
+    private KeyPreview keyPreview;
     private boolean holdActive;
     private long touchEpoch,keyboardTouchSequence;
     private final WordDeleteGesture wordDelete=new WordDeleteGesture();
@@ -489,15 +490,52 @@ public final class AjadiImeService extends InputMethodService {
                 () -> input(label(character)));
         k.setTag(data);
         updateGlyph(k, data);
-        if (alternatives.length != 0) attachHold(k, () -> alternateLabels(alternatives), null);
+        if (alternatives.length != 0) attachHold(k, () -> alternateLabels(alternatives), null,
+                ViewConfiguration.getLongPressTimeout(),true);
+        else attachPreview(k);
     }
     private void punctuation(LinearLayout row, String primary, String description, String[] alternatives) {
         KeyButton k = key(row,primary,description,0.8f,KEY,21,() -> input(primary));
         k.setKeyHint(alternatives[0], palette.hint);
         k.setContentDescription(description + "; hold " + String.join(", ", alternatives));
-        attachHold(k, () -> alternatives, null);
+        attachHold(k, () -> alternatives, null,ViewConfiguration.getLongPressTimeout(),true);
+    }
+    private void showKeyPreview(KeyButton key) {
+        dismissKeyPreview(null);
+        if (!localToolsEligible() || keyboard == null || !key.isAttachedToWindow()) return;
+        try {
+            keyPreview = new KeyPreview(key,keyboard,palette);
+        } catch (WindowManager.BadTokenException ignored) {
+            // The IME window closed before the preview was attached.
+        }
+    }
+    private void dismissKeyPreview(KeyButton owner) {
+        if (keyPreview != null && (owner == null || keyPreview.isFor(owner))) {
+            keyPreview.dismiss();
+            keyPreview = null;
+        }
+    }
+    private void attachPreview(KeyButton key) {
+        key.setOnTouchListener(new View.OnTouchListener() {
+            private float x,y;
+            @Override public boolean onTouch(View view,MotionEvent event) {
+                switch (event.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        x=event.getRawX();y=event.getRawY();showKeyPreview(key);break;
+                    case MotionEvent.ACTION_MOVE:
+                        if (Math.abs(event.getRawX()-x)>dp(10)||Math.abs(event.getRawY()-y)>dp(10))
+                            dismissKeyPreview(key);
+                        break;
+                    case MotionEvent.ACTION_UP:case MotionEvent.ACTION_CANCEL:case MotionEvent.ACTION_POINTER_DOWN:
+                        dismissKeyPreview(key);break;
+                    default:break;
+                }
+                return false; // Keep native click handling and hitbox.
+            }
+        });
     }
     private void cancelHeldKey() {
+        dismissKeyPreview(null);
         touchEpoch++;
         touchHandler.removeCallbacksAndMessages(null);
         if (alternatePopup != null) {
@@ -507,9 +545,9 @@ public final class AjadiImeService extends InputMethodService {
         holdActive = false;
     }
     private void attachHold(KeyButton key,Supplier<String[]> alternatives,Runnable specialHold){
-        attachHold(key,alternatives,specialHold,ViewConfiguration.getLongPressTimeout());
+        attachHold(key,alternatives,specialHold,ViewConfiguration.getLongPressTimeout(),false);
     }
-    private void attachHold(KeyButton key, Supplier<String[]> alternatives, Runnable specialHold,long delayMs) {
+    private void attachHold(KeyButton key, Supplier<String[]> alternatives, Runnable specialHold,long delayMs,boolean preview) {
         // Native accessibility long-click has the same default alternate or picker action.
         key.setOnLongClickListener(v -> {
             if (specialHold != null) specialHold.run();
@@ -528,8 +566,10 @@ public final class AjadiImeService extends InputMethodService {
                         startX = event.getRawX(); startY = event.getRawY();
                         held = cancelled = false; fallback = null;
                         key.setPressed(true);
+                        if (preview) showKeyPreview(key);
                         hold = () -> {
                             if (cancelled || !key.isAttachedToWindow()) return;
+                            dismissKeyPreview(key);
                             held = holdActive = true;
                             if (specialHold != null) {
                                 specialHold.run();
@@ -550,14 +590,17 @@ public final class AjadiImeService extends InputMethodService {
                             if (alternatePopup != null && Math.abs(dx) > dp(7))
                                 alternatePopup.move(event.getRawX());
                         } else {
-                            if (Math.abs(dx) > dp(10) || Math.abs(dy) > dp(10))
+                            if (Math.abs(dx) > dp(10) || Math.abs(dy) > dp(10)) {
                                 touchHandler.removeCallbacks(hold);
+                                dismissKeyPreview(key);
+                            }
                             if (Math.abs(dx) > dp(24) || Math.abs(dy) > dp(24))
                                 cancelled = true;
                         }
                         return true;
                     case MotionEvent.ACTION_UP:
                         touchHandler.removeCallbacks(hold);
+                        dismissKeyPreview(key);
                         key.setPressed(false);
                         if (held) {
                             String chosen = alternatePopup != null ? alternatePopup.value() : fallback;
@@ -579,15 +622,11 @@ public final class AjadiImeService extends InputMethodService {
             }
         });
     }
-    private boolean tripleClearEnabled(){
-        // Do not change existing deletion behavior in protected/numeric/login fields.
-        return localToolsEligible()&&BackspacePress.TRIPLE_MODE.equals(
-                preferences().getString(BackspacePress.MODE_PREF,BackspacePress.HOLD_MODE));
-    }
-    /** A tap deletes a character, tap+hold deletes a word, the selected clear gesture clears once. */
+    /** Hold repeats characters, then words. Only three short taps can clear a text field. */
     private void attachRepeatDelete(KeyButton key) {
-        key.setContentDescription("Delete; tap then briefly hold for word; "+(tripleClearEnabled()?
-                "three quick taps to clear field":"hold "+BackspacePress.clearDelay(preferences().getInt(BackspacePress.CLEAR_PREF,BackspacePress.DEFAULT_CLEAR_MS))+" ms to clear field"));
+        key.setContentDescription(localToolsEligible()
+                ? "Delete; hold for characters, then words; three quick taps to clear field"
+                : "Delete; hold to repeat");
         key.setOnClickListener(v->tapDelete());
         key.setOnLongClickListener(v->{delete();return true;});
         key.setOnTouchListener(new View.OnTouchListener() {
@@ -606,26 +645,25 @@ public final class AjadiImeService extends InputMethodService {
                         &&origin!=null&&editor==origin&&translationMode==inDraft
                         &&getCurrentInputConnection()==originConnection;
             }
-            private final Runnable clear=()->{
-                if(valid()&&press.clear(android.os.SystemClock.uptimeMillis())){
-                    holdActive=true;touchHandler.removeCallbacks(this.repeat);touchHandler.removeCallbacks(this.wordHold);
-                    clearCurrentField(originConnection,inDraft);
-                }
-            };
             private final Runnable wordHold=()->{
                 if(valid()&&press.canTryWord()&&tryDeleteWord(press.down())){
-                    triple.clear();press.wordDone();holdActive=true;touchHandler.removeCallbacks(this.repeat);touchHandler.removeCallbacks(clear);
+                    triple.clear();press.wordDone();holdActive=true;touchHandler.removeCallbacks(this.repeat);
                 }
             };
             private final Runnable repeat=new Runnable() {
                 @Override public void run() {
-                    if(!valid()||!press.repeat(android.os.SystemClock.uptimeMillis()))return;
-                    triple.clear();holdActive=true;delete();
-                    if(valid())touchHandler.postDelayed(this,75);
+                    if(!valid())return;
+                    long now=android.os.SystemClock.uptimeMillis();
+                    BackspacePress.Repeat action=press.repeat(now);
+                    if(action==BackspacePress.Repeat.NONE)return;
+                    triple.clear();holdActive=true;
+                    if(action==BackspacePress.Repeat.WORD)repeatDeleteWord(originConnection,inDraft);
+                    else delete();
+                    if(valid())touchHandler.postDelayed(this,press.nextDelay(now));
                 }
             };
             private void stop() {
-                press.cancel();touchHandler.removeCallbacks(repeat);touchHandler.removeCallbacks(wordHold);touchHandler.removeCallbacks(clear);
+                press.cancel();touchHandler.removeCallbacks(repeat);touchHandler.removeCallbacks(wordHold);
                 if(epoch==touchEpoch)holdActive=false;
                 if(key.getParent()!=null)key.getParent().requestDisallowInterceptTouchEvent(false);
                 key.setPressed(false);origin=null;originConnection=null;
@@ -636,19 +674,19 @@ public final class AjadiImeService extends InputMethodService {
                         key.getParent().requestDisallowInterceptTouchEvent(true);
                         swipe=0;moved=false;
                         cancelHeldKey();epoch=touchEpoch;origin=editor;originConnection=getCurrentInputConnection();inDraft=translationMode;
-                        tripleMode=tripleClearEnabled();if(!tripleMode)triple.clear();
+                        tripleMode=localToolsEligible();if(!tripleMode)triple.clear();
                         tapStart=inDraft?translationDraft.length():selectionStart;
                         tapEnd=inDraft?translationDraft.length():selectionEnd;
-                        press.begin(android.os.SystemClock.uptimeMillis(),preferences().getInt(BackspacePress.CLEAR_PREF,BackspacePress.DEFAULT_CLEAR_MS),!tripleMode);downX=event.getRawX();downY=event.getRawY();
+                        press.begin(android.os.SystemClock.uptimeMillis(),inDraft||tripleMode&&editorEligible());downX=event.getRawX();downY=event.getRawY();
                         key.setPressed(true);touchHandler.postDelayed(wordHold,WordDeleteGesture.HOLD_MS);
                         touchHandler.postDelayed(repeat,BackspacePress.REPEAT_MS);
-                        if(!tripleMode)touchHandler.postDelayed(clear,press.clearDelay());return true;
+                        return true;
                     case MotionEvent.ACTION_MOVE:
                         float dx=event.getRawX()-downX,dy=event.getRawY()-downY;
                         if(!moved&&(Math.abs(dx)>dp(12)||Math.abs(dy)>dp(12))){
                             moved=true;swipe=valid()&&!holdActive&&Math.abs(dx)>Math.abs(dy)*1.5f?(dx>0?1:-1):0;
                             triple.clear();wordDelete.clear();press.cancel();
-                            touchHandler.removeCallbacks(repeat);touchHandler.removeCallbacks(wordHold);touchHandler.removeCallbacks(clear);
+                            touchHandler.removeCallbacks(repeat);touchHandler.removeCallbacks(wordHold);
                             key.setPressed(false);
                         }
                         return true;
@@ -1430,10 +1468,24 @@ public final class AjadiImeService extends InputMethodService {
         boolean landscape=getResources().getConfiguration().orientation==Configuration.ORIENTATION_LANDSCAPE;
         String title=language==KeyLayout.Language.RU?"Эмодзи":language==KeyLayout.Language.HE?"אימוג׳י":"Emoji";
         if(emojiSearch){renderEmojiSearch();return;}
-        keyboard.addView(new EmojiPanel(this,palette).create(emojiCategory,landscape?105:172,title,
+        EmojiPanel panel=new EmojiPanel(this,palette);
+        String frequentTitle=language==KeyLayout.Language.RU?"Часто используемые":language==KeyLayout.Language.HE?"בשימוש תכוף":"Frequently used";
+        boolean learn=emojiPersonalization();
+        String empty;
+        if(language==KeyLayout.Language.RU)empty=learn?"Здесь появятся выбранные эмодзи":"Обучение стиля выключено";
+        else if(language==KeyLayout.Language.HE)empty=learn?"כאן יופיעו האימוג׳י שנבחרו":"למידת סגנון כבויה";
+        else empty=learn?"Your chosen emojis will appear here":"Style learning is off";
+        java.util.function.Consumer<String> insert=new java.util.function.Consumer<String>() {
+            @Override public void accept(String emoji) {
+                insertEmoji(emoji);
+                panel.updateFrequent(emojiCatalog.frequent(emojiPersonalization()),empty,this);
+            }
+        };
+        keyboard.addView(panel.create(emojiCategory,landscape?70:172,title,
                 this::render,this::delete,group->{emojiCategory=group;renderEmojiPanel();},
-                this::insertEmoji,()->{emojiSearch=true;emojiQuery="";renderEmojiPanel();},
-                items->emojiCatalog.rank(items,emojiPersonalization())),new LinearLayout.LayoutParams(-1,-2));
+                insert,()->{emojiSearch=true;emojiQuery="";renderEmojiPanel();},
+                items->emojiCatalog.rank(items,learn),frequentTitle),new LinearLayout.LayoutParams(-1,-2));
+        panel.updateFrequent(emojiCatalog.frequent(learn),empty,insert);
     }
 
     private boolean emojiPersonalization(){return editorEligible()&&preferences().getBoolean("learnStyle",false);}
@@ -1542,7 +1594,8 @@ public final class AjadiImeService extends InputMethodService {
         });
     }
     private void computerKey(LinearLayout r,String label,int code,int extra,float weight){
-        key(r,label,label,weight,KEY,14,()->sendComputerKey(code,extra));
+        KeyButton button=key(r,label,label,weight,KEY,14,()->sendComputerKey(code,extra));
+        if(label.length()==1&&label.charAt(0)>32&&label.charAt(0)<127)attachPreview(button);
     }
     private void computerKeys(LinearLayout r,String[] labels,int[] codes){
         for(int i=0;i<labels.length;i++)computerKey(r,labels[i],codes[i],0,1);
@@ -1577,45 +1630,43 @@ public final class AjadiImeService extends InputMethodService {
         LinearLayout low=row();
         computerModifier(low,"Shift",ComputerKeyboard.SHIFT);
         for(char c:"zxcvbnm,./".toCharArray())computerKey(low,String.valueOf(c),ComputerKeyboard.keyCode(c),0,1);
-        computerKey(low,"↑",KeyEvent.KEYCODE_DPAD_UP,0,1);
         computerKey(low,"Del",KeyEvent.KEYCODE_FORWARD_DEL,0,1);
-        LinearLayout base=row();
-        key(base,"ABC","Return to normal keyboard",1.3f,ACTION,14,()->{closeComputer();render();});
-        computerModifier(base,"Alt",ComputerKeyboard.ALT);
-        computerKey(base,"Space",KeyEvent.KEYCODE_SPACE,0,4);
-        computerKeys(base,new String[]{"←","↓","→","Ins"},new int[]{KeyEvent.KEYCODE_DPAD_LEFT,KeyEvent.KEYCODE_DPAD_DOWN,KeyEvent.KEYCODE_DPAD_RIGHT,KeyEvent.KEYCODE_INSERT});
+        renderComputerBottom(true);
         LinearLayout nav=row();
         computerKeys(nav,new String[]{"Home","End","PgUp","PgDn"},new int[]{KeyEvent.KEYCODE_MOVE_HOME,KeyEvent.KEYCODE_MOVE_END,KeyEvent.KEYCODE_PAGE_UP,KeyEvent.KEYCODE_PAGE_DOWN});
+    }
+    private void computerPage(LinearLayout row,String label,String description,int page,float weight){
+        key(row,label,description,weight,computer.page==page?ACCENT:ACTION,12,()->{
+            if(computer.page!=page){computer.page=page;render();}
+        });
     }
     private void renderComputer(){
         computerWideRendered=shouldUseWideComputer();
         if(computerWideRendered){renderWideComputer();return;}
         LinearLayout top=row();
-        key(top,"ABC","Return to normal keyboard",1.2f,ACTION,14,()->{closeComputer();render();});
-        computerModifier(top,"Ctrl",ComputerKeyboard.CTRL);
-        computerModifier(top,"Alt",ComputerKeyboard.ALT);
-        computerModifier(top,"Shift",ComputerKeyboard.SHIFT);
-        key(top,computer.page==0?"Keys":computer.page==1?"QWERTY":"#+=","Change computer page",1.25f,ACTION,13,()->{
-            computer.page=(computer.page+1)%3;render();
-        });
-        if(computer.page==0){
+        key(top,"ABC","Return to normal keyboard",1.1f,ACTION,12,()->{closeComputer();render();});
+        computerPage(top,"QWERTY","Developer letters and numbers",ComputerKeyboard.QWERTY,1.75f);
+        computerPage(top,"F1–12","Developer function keys",ComputerKeyboard.FUNCTIONS,1.3f);
+        computerPage(top,"#+=","Developer symbols",ComputerKeyboard.SYMBOLS,1.1f);
+
+        LinearLayout modifiers=row();
+        computerKey(modifiers,"Esc",KeyEvent.KEYCODE_ESCAPE,0,1);
+        computerKey(modifiers,"Tab",KeyEvent.KEYCODE_TAB,0,1);
+        computerModifier(modifiers,"Ctrl",ComputerKeyboard.CTRL);
+        computerModifier(modifiers,"Alt",ComputerKeyboard.ALT);
+        computerModifier(modifiers,"Shift",ComputerKeyboard.SHIFT);
+        if(computer.page==ComputerKeyboard.FUNCTIONS){
             LinearLayout f1=row(),f2=row();
             for(int i=0;i<6;i++)computerKey(f1,"F"+(i+1),KeyEvent.KEYCODE_F1+i,0,1);
             for(int i=6;i<12;i++)computerKey(f2,"F"+(i+1),KeyEvent.KEYCODE_F1+i,0,1);
-            computerKeys(row(),new String[]{"Esc","Tab","Home","End","PgUp","PgDn"},
-                    new int[]{KeyEvent.KEYCODE_ESCAPE,KeyEvent.KEYCODE_TAB,KeyEvent.KEYCODE_MOVE_HOME,KeyEvent.KEYCODE_MOVE_END,KeyEvent.KEYCODE_PAGE_UP,KeyEvent.KEYCODE_PAGE_DOWN});
-            computerKeys(row(),new String[]{"Ins","Del","←","↓","↑","→","Enter"},
-                    new int[]{KeyEvent.KEYCODE_INSERT,KeyEvent.KEYCODE_FORWARD_DEL,KeyEvent.KEYCODE_DPAD_LEFT,KeyEvent.KEYCODE_DPAD_DOWN,KeyEvent.KEYCODE_DPAD_UP,KeyEvent.KEYCODE_DPAD_RIGHT,KeyEvent.KEYCODE_ENTER});
-        }else if(computer.page==1){
+            computerKeys(row(),new String[]{"Home","End","PgUp","PgDn","Ins","Del"},
+                    new int[]{KeyEvent.KEYCODE_MOVE_HOME,KeyEvent.KEYCODE_MOVE_END,KeyEvent.KEYCODE_PAGE_UP,
+                            KeyEvent.KEYCODE_PAGE_DOWN,KeyEvent.KEYCODE_INSERT,KeyEvent.KEYCODE_FORWARD_DEL});
+        }else if(computer.page==ComputerKeyboard.QWERTY){
             computerCharacters("1234567890",0);computerCharacters("qwertyuiop",0);computerCharacters("asdfghjkl",0);
             LinearLayout r=row();
             for(char c:"zxcvbnm".toCharArray())computerKey(r,String.valueOf(c),ComputerKeyboard.keyCode(c),0,1);
-            computerKey(r,"⌫",KeyEvent.KEYCODE_DEL,0,1);
-            LinearLayout bottom=row();
-            computerKey(bottom,"Esc",KeyEvent.KEYCODE_ESCAPE,0,1);
-            computerKey(bottom,"Tab",KeyEvent.KEYCODE_TAB,0,1);
-            computerKey(bottom,"Space",KeyEvent.KEYCODE_SPACE,0,3);
-            computerKey(bottom,"Enter",KeyEvent.KEYCODE_ENTER,0,1.4f);
+            computerKey(r,"⌫",KeyEvent.KEYCODE_DEL,0,1.2f);
         }else{
             computerCharacters("`-=[]\\;',./",0);
             LinearLayout a=row(),b=row();
@@ -1623,9 +1674,49 @@ public final class AjadiImeService extends InputMethodService {
             for(int i=0;i<normal.length();i++)computerKey(a,shiftedSymbols.substring(i,i+1),ComputerKeyboard.keyCode(normal.charAt(i)),ComputerKeyboard.SHIFT,1);
             String originals="`-=[]\\;',./", shiftedPunctuation="~_+{}|:\"<>?";
             for(int i=0;i<originals.length();i++)computerKey(b,shiftedPunctuation.substring(i,i+1),ComputerKeyboard.keyCode(originals.charAt(i)),ComputerKeyboard.SHIFT,1);
-            computerKeys(row(),new String[]{"Esc","Tab","Space","⌫","Enter"},
-                    new int[]{KeyEvent.KEYCODE_ESCAPE,KeyEvent.KEYCODE_TAB,KeyEvent.KEYCODE_SPACE,KeyEvent.KEYCODE_DEL,KeyEvent.KEYCODE_ENTER});
         }
+        renderComputerBottom(false);
+    }
+    private LinearLayout computerSubRow(){
+        LinearLayout strip=new LinearLayout(this);
+        strip.setOrientation(LinearLayout.HORIZONTAL);
+        strip.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
+        return strip;
+    }
+    private void renderComputerBottom(boolean wide){
+        LinearLayout strip=row();
+        strip.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout base=computerSubRow();
+        strip.addView(base,new LinearLayout.LayoutParams(0,LinearLayout.LayoutParams.WRAP_CONTENT,1));
+        if(wide){
+            key(base,"ABC","Return to normal keyboard",1.3f,ACTION,14,()->{closeComputer();render();});
+            computerModifier(base,"Alt",ComputerKeyboard.ALT);
+            computerKey(base,"Space",KeyEvent.KEYCODE_SPACE,0,4);
+            computerKey(base,"Ins",KeyEvent.KEYCODE_INSERT,0,1);
+        }else{
+            computerKey(base,"Space",KeyEvent.KEYCODE_SPACE,0,2.5f);
+            if(computer.page!=ComputerKeyboard.QWERTY)computerKey(base,"⌫",KeyEvent.KEYCODE_DEL,0,1);
+            computerKey(base,"Enter",KeyEvent.KEYCODE_ENTER,0,1.4f);
+        }
+
+        LinearLayout arrows=new LinearLayout(this);
+        arrows.setOrientation(LinearLayout.VERTICAL);
+        strip.addView(arrows,new LinearLayout.LayoutParams(dp(wide?150:108),LinearLayout.LayoutParams.WRAP_CONTENT));
+        LinearLayout upper=computerSubRow(),lower=computerSubRow();
+        arrows.addView(upper,new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,LinearLayout.LayoutParams.WRAP_CONTENT));
+        arrows.addView(lower,new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,LinearLayout.LayoutParams.WRAP_CONTENT));
+        upper.addView(new View(this),new LinearLayout.LayoutParams(0,0,1));
+        computerArrow(upper,"↑",KeyEvent.KEYCODE_DPAD_UP);
+        upper.addView(new View(this),new LinearLayout.LayoutParams(0,0,1));
+        computerArrow(lower,"←",KeyEvent.KEYCODE_DPAD_LEFT);
+        computerArrow(lower,"↓",KeyEvent.KEYCODE_DPAD_DOWN);
+        computerArrow(lower,"→",KeyEvent.KEYCODE_DPAD_RIGHT);
+    }
+    private void computerArrow(LinearLayout row,String label,int code){
+        KeyButton button=key(row,label,label,1,ACTION,15,()->sendComputerKey(code,0));
+        LinearLayout.LayoutParams size=(LinearLayout.LayoutParams)button.getLayoutParams();
+        size.height=dp(27);size.topMargin=size.bottomMargin=dp(1);
+        button.setLayoutParams(size);
     }
     private void sendComputerKey(int code,int extra){
         deleteUndo=null;
@@ -1699,7 +1790,7 @@ public final class AjadiImeService extends InputMethodService {
         if(!symbols){
             symbolKey.setCornerGear(true,palette.hint);
             attachHold(symbolKey,null,()->startActivity(new android.content.Intent(this,SettingsActivity.class)
-                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)),500);
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)),500,false);
         }
         boolean globeVisible=preferences().getBoolean("showGlobe",false);
         boolean computerVisible=!translationMode&&preferences().getBoolean("showComputer",false);
@@ -1901,6 +1992,30 @@ public final class AjadiImeService extends InputMethodService {
         if(connection.deleteSurroundingText(plan.totalUnits,0)){
             resetWordSession();selectionStart=selectionEnd=caret;rememberCaret(caret);
             rememberDeletion(connection,removed,caret);recordInteraction();captureCursorContext();refreshSuggestions();
+        }
+    }
+    private void repeatDeleteWord(InputConnection connection,boolean draft) {
+        wordDelete.clear();
+        if(draft){
+            int end=translationDraft.length();
+            WordDeleteGesture.Plan plan=WordDeleteGesture.plan(translationDraft,end);
+            if(plan==null){deleteTranslation();return;}
+            draftDeleted=translationDraft.substring(end-plan.totalUnits);
+            translationDraft.delete(end-plan.totalUnits,end);draftChanged();
+            return;
+        }
+        if(connection==null||!editorEligible()||selectionStart<0||selectionStart!=selectionEnd||undoCorrection!=null){
+            deleteSingle(false);return;
+        }
+        int caret=selectionEnd;
+        CharSequence before=connection.getTextBeforeCursor(WordDeleteGesture.CONTEXT_UNITS,0);
+        WordDeleteGesture.Plan plan=WordDeleteGesture.plan(before,caret);
+        // A line break, emoji, or unobservable boundary is safer to remove one character at a time.
+        if(plan==null){deleteSingle(false);return;}
+        if(connection.deleteSurroundingText(plan.totalUnits,0)){
+            String removed=before.subSequence(before.length()-plan.totalUnits,before.length()).toString();
+            resetWordSession();selectionStart=selectionEnd=caret-plan.totalUnits;rememberCaret(selectionEnd);
+            rememberDeletion(connection,removed,selectionEnd);recordInteraction();captureCursorContext();refreshSuggestions();
         }
     }
     private void delete() { wordDelete.clear();deleteSingle(false); }
