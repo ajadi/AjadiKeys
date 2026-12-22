@@ -1,8 +1,8 @@
 # Ajadi Keys
 
-A compact Android keyboard for Russian, English and Hebrew, designed for offline typing and local personalization. The main keyboard is less than 1 MiB and has no internet permission, telemetry or account requirement.
+A compact Android keyboard for Russian, English and Hebrew, designed for offline typing and local personalization. Typing works offline without telemetry or an account.
 
-**[Download APK 0.10.9](https://github.com/ajadi/AjadiKeys/releases/download/v0.10.9/AjadiKeys-0.10.9-debug.apk)** · [All releases](https://github.com/ajadi/AjadiKeys/releases) · [Инструкция на русском](INSTALL-RU.md)
+**[Download APK 0.10.10](https://github.com/ajadi/AjadiKeys/releases/download/v0.10.10/AjadiKeys-0.10.10-debug.apk)** · [All releases](https://github.com/ajadi/AjadiKeys/releases) · [Инструкция на русском](INSTALL-RU.md)
 
 ## Features
 
@@ -12,7 +12,7 @@ A compact Android keyboard for Russian, English and Hebrew, designed for offline
 - Clipboard history, saved phrases, text shortcuts, layout correction and settings export/import.
 - Enlarged key preview; hold Backspace to delete characters, then words after two seconds; swipe up on Backspace and confirm to clear an ordinary text field.
 - Optional developer layout: QWERTY, direct function and symbol tabs, and a right-side arrow cluster; full PC layout on tablets and in landscape on phones; optional two-row panel for terminal shortcuts without letter keys. In landscape, Home and End sit over the left/right arrows; hold them for Page Up and Page Down. The full landscape layout switches typing language with a button or a spacebar swipe; Ctrl/Alt shortcuts keep physical key positions. Keys show their Shift punctuation where available. The full landscape layout adds visible active modifier states, local Caps Lock and Super (Android Meta sent only to the focused editor).
-- In Settings, hold the release button to check for the latest version in your browser. A short tap still opens the GitHub release list.
+- In Settings, hold the release button to check for the latest stable release in the app and optionally download the official APK. Android requires explicit installation confirmation. A short tap still opens the GitHub release list.
 - More programming punctuation in the existing comma and period long-press menus.
 - Optional text editing panel with selection, cursor movement, clipboard and undo/redo commands where supported by the editor.
 - Optional one-hand, split and movable layouts for the main keyboard. Move and resize within the Android keyboard window, not over other apps.
@@ -34,7 +34,7 @@ Install only the modules you need. The keyboard and each add-on update independe
 
 | Component | Download |
 | --- | --- |
-| Keyboard | [APK 0.10.9](https://github.com/ajadi/AjadiKeys/releases/download/v0.10.9/AjadiKeys-0.10.9-debug.apk) |
+| Keyboard | [APK 0.10.10](https://github.com/ajadi/AjadiKeys/releases/download/v0.10.10/AjadiKeys-0.10.10-debug.apk) |
 | Russian dictionary | [APK 1.1.0](https://github.com/ajadi/AjadiKeys/releases/download/language-packs-v2/AjadiKeys-language-ru-1.1.0.apk) |
 | English dictionary | [APK 1.0.0](https://github.com/ajadi/AjadiKeys/releases/download/language-packs-v1/AjadiKeys-language-en-1.0.0.apk) |
 | Hebrew dictionary | [APK 1.0.0](https://github.com/ajadi/AjadiKeys/releases/download/language-packs-v1/AjadiKeys-language-he-1.0.0.apk) |
@@ -48,7 +48,7 @@ For voice or translation, install the engine APK and import its model ZIP throug
 
 ## Privacy
 
-The keyboard itself has no network permission. Predictions, personal dictionaries and learning stay on the device. Protected editors and platform-marked sensitive clipboard items are excluded from recent clipboard history. Explicit backups exclude passwords, AI credentials and recent clipboard history. The optional AI companion requires network access and sends only text explicitly selected for an AI action.
+The app uses network access only when you explicitly check for or download an update from official GitHub. Typed text, predictions, personal dictionaries and learning stay on the device. Protected editors and platform-marked sensitive clipboard items are excluded from recent clipboard history. Explicit backups exclude passwords, AI credentials and recent clipboard history. The optional AI companion requires network access and sends only text explicitly selected for an AI action.
 
 ## Build from source
 

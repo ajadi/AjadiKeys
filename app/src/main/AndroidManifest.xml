@@ -1,12 +1,14 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+    <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES"/>
     <uses-feature android:name="android.hardware.microphone" android:required="false"/>
     <permission android:name="com.ajadi.keys.permission.LOCAL_ENGINE" android:protectionLevel="signature"/>
     <uses-permission android:name="com.ajadi.keys.permission.LOCAL_ENGINE"/>
-    <queries><package android:name="com.ajadi.keys.translation"/><package android:name="com.ajadi.keys.voice"/><package android:name="com.ajadi.keys.ai"/><package android:name="com.ajadi.keys.language.ru"/><package android:name="com.ajadi.keys.language.en"/><package android:name="com.ajadi.keys.language.he"/></queries>
+    <queries><intent><action android:name="android.intent.action.INSTALL_PACKAGE"/><data android:scheme="content"/></intent><package android:name="com.ajadi.keys.translation"/><package android:name="com.ajadi.keys.voice"/><package android:name="com.ajadi.keys.ai"/><package android:name="com.ajadi.keys.language.ru"/><package android:name="com.ajadi.keys.language.en"/><package android:name="com.ajadi.keys.language.he"/></queries>
     <application android:label="@string/app_name" android:icon="@mipmap/ic_launcher" android:theme="@style/AppTheme"
-        android:allowBackup="false" android:fullBackupContent="false"
+        android:usesCleartextTraffic="false" android:allowBackup="false" android:fullBackupContent="false"
         android:dataExtractionRules="@xml/data_extraction_rules" android:supportsRtl="true">
         <activity android:name=".SettingsActivity" android:exported="true">
             <intent-filter>
@@ -14,6 +16,8 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+        <provider android:name=".UpdateApkProvider"
+            android:authorities="com.ajadi.keys.updates" android:exported="false" android:grantUriPermissions="true"/>
         <provider android:name=".EngineModelProvider" android:authorities="com.ajadi.keys.models" android:exported="true"
             android:readPermission="com.ajadi.keys.permission.LOCAL_ENGINE" android:writePermission="com.ajadi.keys.permission.LOCAL_ENGINE" android:grantUriPermissions="false"/>
         <service android:name=".AjadiImeService" android:exported="true"

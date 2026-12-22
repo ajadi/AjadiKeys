@@ -1870,7 +1870,7 @@ public final class AjadiImeService extends InputMethodService {
         }
     }
     private void addWideComputerSpace(LinearLayout base){
-        KeyButton space=key(base,"Space",editLabel("Пробел; свайп меняет язык","Space; swipe to change language","רווח; החלקה מחליפה שפה"),
+        KeyButton space=key(base,"",editLabel("Пробел; свайп меняет язык","Space; swipe to change language","רווח; החלקה מחליפה שפה"),
                 4,KEY,14,()->{recordInteraction();sendComputerKey(KeyEvent.KEYCODE_SPACE,0);});
         space.setOnTouchListener(new View.OnTouchListener(){
             float x,y;boolean canceled;int direction;
@@ -1999,11 +1999,11 @@ public final class AjadiImeService extends InputMethodService {
             computerModifier(base,"Alt",ComputerKeyboard.ALT);
             if(computerLandscape())computerModifier(base,"Super",ComputerKeyboard.SUPER);
             if(computerLandscape())addWideComputerSpace(base);
-            else computerKey(base,"Space",KeyEvent.KEYCODE_SPACE,0,4);
+            else key(base,"","Space",4,KEY,14,()->sendComputerKey(KeyEvent.KEYCODE_SPACE,0));
             computerKey(base,"Ins",KeyEvent.KEYCODE_INSERT,0,1);
             addCompactComputerToggle(base);
         }else{
-            computerKey(base,"Space",KeyEvent.KEYCODE_SPACE,0,2.5f);
+            key(base,"","Space",2.5f,KEY,14,()->sendComputerKey(KeyEvent.KEYCODE_SPACE,0));
             if(computer.page!=ComputerKeyboard.QWERTY)computerKey(base,"⌫",KeyEvent.KEYCODE_DEL,0,1);
             computerKey(base,"Enter",KeyEvent.KEYCODE_ENTER,0,1.4f);
         }

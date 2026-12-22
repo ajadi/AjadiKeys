@@ -130,19 +130,94 @@ public final class SettingsActivity extends Activity {
         } catch (android.content.pm.PackageManager.NameNotFoundException ignored) {
             // Show the privacy notice even if package metadata is unavailable.
         }
-        text((version==null||version.isEmpty()?"":version+" • ")+"Без телеметрии и доступа клавиатуры к сети",14);
+        text((version==null||version.isEmpty()?"":version+" • ")+"Без телеметрии. Сеть используется только при ручной проверке обновлений",14);
         Button updates=button("Версии и обновления",()->openDownload("https://github.com/ajadi/AjadiKeys/releases"));
         final String installedVersion=version;
-        updates.setOnLongClickListener(v->{
-            if(installedVersion==null||!installedVersion.matches("(0|[1-9][0-9]{0,5})\\.(0|[1-9][0-9]{0,5})\\.(0|[1-9][0-9]{0,5})")){
-                android.widget.Toast.makeText(this,"Не удалось определить версию Ajadi Keys",android.widget.Toast.LENGTH_SHORT).show();
-                return true;
-            }
-            openDownload(android.net.Uri.parse("https://ajadi.github.io/AjadiKeys/").buildUpon()
-                    .appendQueryParameter("v",installedVersion).build().toString());
-            return true;
+        updates.setOnLongClickListener(v->{checkKeyboardUpdate(installedVersion);return true;});
+        text("Удерживайте «Версии и обновления» для проверки обновления в приложении.",14);
+    }
+    private boolean updateBusy;
+    private Thread updateWorker;
+    private java.io.File verifiedUpdate;
+    private boolean installPermissionPending;
+    private void updateMessage(String message){
+        if(!isFinishing()&&!isDestroyed())
+            new android.app.AlertDialog.Builder(this).setTitle("Обновления Ajadi Keys")
+                    .setMessage(message).setPositiveButton("OK",null).show();
+    }
+    private void checkKeyboardUpdate(String version){
+        if(updateBusy||installPermissionPending)return;
+        if(verifiedUpdate!=null){offerKeyboardInstall();return;}
+        runUpdateWork("Проверяем стабильный релиз…",()->KeyUpdates.check(version),asset->{
+            if(asset==null){updateMessage("Новой стабильной версии нет.");return;}
+            new android.app.AlertDialog.Builder(this).setTitle("Доступна версия "+asset.version)
+                    .setMessage("Скачать официальный APK с GitHub? Android отдельно попросит подтвердить установку.")
+                    .setNegativeButton("Отмена",null).setPositiveButton("Скачать",(d,w)->downloadKeyboardUpdate(asset)).show();
         });
-        text("Удерживайте «Версии и обновления», чтобы проверить новую версию в браузере.",14);
+    }
+    private void downloadKeyboardUpdate(KeyUpdates.Asset asset){
+        runUpdateWork("Скачиваем и проверяем APK…",()->{
+            java.io.File directory=new java.io.File(getCacheDir(),"updates");
+            java.io.File[] stale=directory.listFiles((dir,name)->name.startsWith("update-")&&name.endsWith(".apk"));
+            if(stale!=null)for(java.io.File f:stale)if(System.currentTimeMillis()-f.lastModified()>3600_000L)f.delete();
+            return KeyUpdates.download(asset,directory,getPackageManager(),getPackageName());
+        },file->{verifiedUpdate=file;offerKeyboardInstall();});
+    }
+    private <T> void runUpdateWork(String message,java.util.concurrent.Callable<T> work,java.util.function.Consumer<T> complete){
+        if(updateBusy||isFinishing()||isDestroyed())return;
+        updateBusy=true;
+        android.app.AlertDialog progress=new android.app.AlertDialog.Builder(this)
+                .setTitle("Ajadi Keys").setMessage(message).setNegativeButton("Отмена",null).create();
+        progress.setCanceledOnTouchOutside(false);
+        Thread worker=new Thread(()->{
+            T value=null;boolean error=false;
+            try{value=work.call();}catch(Exception unavailable){error=true;}
+            final T result=value;final boolean failed=error;
+            Thread owner=Thread.currentThread();
+            runOnUiThread(()->{
+                updateBusy=false;updateWorker=null;
+                boolean cancelled=owner.isInterrupted()||!progress.isShowing()||isFinishing()||isDestroyed();
+                if(progress.isShowing())progress.dismiss();
+                if(cancelled){if(result instanceof java.io.File)((java.io.File)result).delete();return;}
+                if(failed)updateMessage("Не удалось проверить или скачать обновление. Проверьте подключение и повторите попытку.");
+                else complete.accept(result);
+            });
+        },"AjadiKeys update");
+        updateWorker=worker;
+        progress.setOnCancelListener(d->worker.interrupt());
+        progress.setOnShowListener(d->progress.getButton(android.app.AlertDialog.BUTTON_NEGATIVE)
+                .setOnClickListener(v->{worker.interrupt();progress.dismiss();}));
+        progress.show();worker.start();
+    }
+    private void offerKeyboardInstall(){
+        if(verifiedUpdate==null||isFinishing()||isDestroyed())return;
+        if(!getPackageManager().canRequestPackageInstalls()){
+            new android.app.AlertDialog.Builder(this).setTitle("Разрешение Android")
+                    .setMessage("Android не разрешает Ajadi Keys запрашивать установку. Открыть системные настройки? Подтверждение установки всё равно потребуется.")
+                    .setNegativeButton("Отмена",(d,w)->discardKeyboardUpdate())
+                    .setOnCancelListener(d->discardKeyboardUpdate())
+                    .setPositiveButton("Открыть настройки",(d,w)->{
+                        try{
+                            installPermissionPending=true;
+                            startActivityForResult(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                    android.net.Uri.parse("package:"+getPackageName())),7410);
+                        }catch(RuntimeException unavailable){installPermissionPending=false;discardKeyboardUpdate();updateMessage("Системные настройки недоступны.");}
+                    }).show();return;
+        }
+        try{
+            android.net.Uri uri=new android.net.Uri.Builder().scheme("content").authority(getPackageName()+".updates").appendPath(verifiedUpdate.getName()).build();
+            Intent install=new Intent(Intent.ACTION_INSTALL_PACKAGE).setData(uri)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION).putExtra(Intent.EXTRA_RETURN_RESULT,true);
+            android.content.pm.ResolveInfo systemInstaller=getPackageManager().resolveActivity(install,
+                    android.content.pm.PackageManager.MATCH_SYSTEM_ONLY|android.content.pm.PackageManager.MATCH_DEFAULT_ONLY);
+            if(systemInstaller==null||systemInstaller.activityInfo==null)
+                throw new android.content.ActivityNotFoundException();
+            install.setClassName(systemInstaller.activityInfo.packageName,systemInstaller.activityInfo.name);
+            startActivityForResult(install,7411);
+        }catch(RuntimeException unavailable){discardKeyboardUpdate();updateMessage("Android не смог открыть установщик.");}
+    }
+    private void discardKeyboardUpdate(){
+        if(verifiedUpdate!=null){verifiedUpdate.delete();verifiedUpdate=null;}
     }
     private void showInput(SharedPreferences prefs){
         toggle(prefs,"autoCapitalize","Заглавная буква в начале предложения",false);
@@ -399,7 +474,7 @@ public final class SettingsActivity extends Activity {
         refreshAiStatus();
     }
     @Override protected void onResume(){super.onResume();refreshAllStatuses();}
-    @Override protected void onDestroy(){
+    @Override protected void onDestroy(){ if(updateWorker!=null)updateWorker.interrupt();
         getSharedPreferences("appearance",MODE_PRIVATE).unregisterOnSharedPreferenceChangeListener(statusChanges);
         unregisterReceiver(packageChanges);
         super.onDestroy();
@@ -476,6 +551,9 @@ public final class SettingsActivity extends Activity {
         startActivityForResult(pick,MODEL_IMPORT);
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
+        if(request==7410){installPermissionPending=false;if(getPackageManager().canRequestPackageInstalls())offerKeyboardInstall();else{discardKeyboardUpdate();updateMessage("Установка отменена.");}return;}
+        if(request==7411){discardKeyboardUpdate();return;}
+
         super.onActivityResult(request,result,data);
         if(request==BACKUP_EXPORT||request==BACKUP_IMPORT){
             if(result==RESULT_OK&&data!=null&&data.getData()!=null)finishBackup(request,data.getData());return;
