@@ -1,8 +1,8 @@
 # Ajadi Keys
 
-A compact Android keyboard for Russian, English and Hebrew, designed for offline typing and local personalization. The main keyboard is less than 1 MB and has no internet permission, telemetry or account requirement.
+A compact Android keyboard for Russian, English and Hebrew, designed for offline typing and local personalization. The main keyboard is less than 1 MiB and has no internet permission, telemetry or account requirement.
 
-**[Download APK 0.10.7](https://github.com/ajadi/AjadiKeys/releases/download/v0.10.7/AjadiKeys-0.10.7-debug.apk)** · [All releases](https://github.com/ajadi/AjadiKeys/releases) · [Инструкция на русском](INSTALL-RU.md)
+**[Download APK 0.10.8](https://github.com/ajadi/AjadiKeys/releases/download/v0.10.8/AjadiKeys-0.10.8-debug.apk)** · [All releases](https://github.com/ajadi/AjadiKeys/releases) · [Инструкция на русском](INSTALL-RU.md)
 
 ## Features
 
@@ -12,6 +12,10 @@ A compact Android keyboard for Russian, English and Hebrew, designed for offline
 - Clipboard history, saved phrases, text shortcuts, layout correction and settings export/import.
 - Enlarged key preview; hold Backspace to delete characters, then words after two seconds; swipe up on Backspace and confirm to clear an ordinary text field.
 - Optional developer layout: QWERTY, direct function and symbol tabs, and a right-side arrow cluster; full PC layout on tablets and in landscape on phones; optional two-row panel for terminal shortcuts without letter keys.
+- In Settings, hold the release button to check for the latest version in your browser. A short tap still opens the GitHub release list.
+- More programming punctuation in the existing comma and period long-press menus.
+- Optional text editing panel with selection, cursor movement, clipboard and undo/redo commands where supported by the editor.
+- Optional one-hand, split and movable layouts for the main keyboard. Move and resize within the Android keyboard window, not over other apps.
 - Light, dark, system, Material You, custom colors and experimental translucent themes.
 - Optional offline voice input and translation; separate optional AI companion.
 
@@ -30,7 +34,7 @@ Install only the modules you need. The keyboard and each add-on update independe
 
 | Component | Download |
 | --- | --- |
-| Keyboard | [APK 0.10.7](https://github.com/ajadi/AjadiKeys/releases/download/v0.10.7/AjadiKeys-0.10.7-debug.apk) |
+| Keyboard | [APK 0.10.8](https://github.com/ajadi/AjadiKeys/releases/download/v0.10.8/AjadiKeys-0.10.8-debug.apk) |
 | Russian dictionary | [APK 1.1.0](https://github.com/ajadi/AjadiKeys/releases/download/language-packs-v2/AjadiKeys-language-ru-1.1.0.apk) |
 | English dictionary | [APK 1.0.0](https://github.com/ajadi/AjadiKeys/releases/download/language-packs-v1/AjadiKeys-language-en-1.0.0.apk) |
 | Hebrew dictionary | [APK 1.0.0](https://github.com/ajadi/AjadiKeys/releases/download/language-packs-v1/AjadiKeys-language-he-1.0.0.apk) |

@@ -27,6 +27,7 @@ import android.view.View;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.widget.LinearLayout;
+import android.widget.TextView;
 import java.util.function.Supplier;
 import java.util.ArrayDeque;
 import java.util.List;
@@ -49,6 +50,13 @@ public final class AjadiImeService extends InputMethodService {
     private long digitPasteDeadline;
     private final Runnable digitPasteStep=this::sendNextPastedDigit;
     private AlternatePopup alternatePopup;
+    private boolean textEditPanel,textEditSelect;
+    private int placementDragWidth=-1,placementDragX=-1,placementDragLift=-1,placementDragGap=-1;
+    private final java.util.List<View> placementGaps=new java.util.ArrayList<>();
+
+    private EditorInfo textEditEditor;
+    private InputConnection textEditConnection;
+
     private KeyPreview keyPreview;
     private boolean holdActive;
     private long touchEpoch;
@@ -145,7 +153,7 @@ public final class AjadiImeService extends InputMethodService {
         if ("clipboardHistory".equals(key) && clipboardHistory != null) {
             clipboardHistory.setEnabled(prefs.getBoolean("clipboardHistory", true));
             if (clipboardPanel) renderClipboardPanel();
-        } else if("compactLandscape".equals(key)||"compactWidth".equals(key)||"compactRight".equals(key)) {
+        } else if("compactLandscape".equals(key)||"compactWidth".equals(key)||"compactRight".equals(key)||"placementMode".equals(key)||"showTextEditor".equals(key)) {
             configureKeyboardFrame();
             if(keyboard!=null&&isInputViewShown()&&!clipboardPanel&&!voiceMode&&!translationMode&&!loginConfirmPanel&&!emojiPanel&&!computerPanel)render();
         } else if("systemAutofill".equals(key)) {
@@ -271,15 +279,154 @@ public final class AjadiImeService extends InputMethodService {
         return getResources().getConfiguration().orientation==Configuration.ORIENTATION_LANDSCAPE
                 &&preferences().getBoolean("compactLandscape",false);
     }
+    private int normalPlacement(){
+        if(editor==null||!localToolsEligible()||translationMode||voiceMode||computerPanel||layoutPanel
+                ||textEditPanel||languagePickerPanel||pendingClear!=null||clipboardPanel||emojiPanel)return KeyboardPlacement.STANDARD;
+        return KeyboardPlacement.mode(preferences().getInt("placementMode",KeyboardPlacement.STANDARD));
+    }
+    private int fieldValue(int transientValue,String pref,int fallback){
+        return transientValue<0?preferences().getInt(pref,fallback):transientValue;
+    }
+    private int placementLiftLimit(){
+        return getResources().getConfiguration().orientation==Configuration.ORIENTATION_LANDSCAPE?32:80;
+    }
     private void configureKeyboardFrame(){
         if(keyboardFrame==null)return;
         SharedPreferences prefs=preferences();
-        keyboardFrame.configure(compactLandscape()&&!computerPanel,prefs.getInt("compactWidth",CompactLayout.DEFAULT_PERCENT),
+        int mode=normalPlacement();
+        int width=KeyboardPlacement.widthPercent(fieldValue(placementDragWidth,"placementWidth",78));
+        int x=mode==KeyboardPlacement.ONE_HAND?(prefs.getBoolean("placementRight",true)?100:0)
+                :KeyboardPlacement.position(fieldValue(placementDragX,"placementX",50));
+        int lift=KeyboardPlacement.liftDp(fieldValue(placementDragLift,"placementLift",16),placementLiftLimit());
+        keyboardFrame.configure(mode==KeyboardPlacement.STANDARD&&compactLandscape()&&!computerPanel,
+                mode==KeyboardPlacement.STANDARD?prefs.getInt("compactWidth",CompactLayout.DEFAULT_PERCENT):width,
                 prefs.getBoolean("compactRight",true));
+        keyboardFrame.setPlacement(mode,x,dp(lift));
+        keyboardFrame.setBackgroundColor(mode==KeyboardPlacement.FLOATING||transparentTheme
+                ?android.graphics.Color.TRANSPARENT:palette.background);
+    }
+    @Override public void onComputeInsets(Insets outInsets){
+        super.onComputeInsets(outInsets);
+        if(normalPlacement()!=KeyboardPlacement.FLOATING||keyboard==null||!keyboard.isShown())return;
+        int[] location=new int[2];keyboard.getLocationInWindow(location);
+        outInsets.touchableInsets=Insets.TOUCHABLE_INSETS_REGION;
+        outInsets.touchableRegion.set(location[0],location[1],location[0]+keyboard.getWidth(),location[1]+keyboard.getHeight());
+    }
+    private void renderPlacementControls(){
+        int mode=normalPlacement();
+        if(mode==KeyboardPlacement.STANDARD)return;
+        LinearLayout tools=row();
+        KeyButton standard=key(tools,"↙",editLabel("Обычная клавиатура","Standard keyboard","מקלדת רגילה"),1f,ACTION,14,
+                ()->preferences().edit().putInt("placementMode",0).apply());
+        setPlacementControlHeight(standard);
+        if(mode==KeyboardPlacement.ONE_HAND){
+            KeyButton side=key(tools,"⇆",editLabel("Сменить сторону","Switch side","החלפת צד"),1f,ACTION,14,()->{
+                preferences().edit().putBoolean("placementRight",!preferences().getBoolean("placementRight",true)).apply();
+                configureKeyboardFrame();
+            });
+            setPlacementControlHeight(side);
+        }
+        if(mode==KeyboardPlacement.FLOATING){
+            KeyButton move=key(tools,"✥",editLabel("Передвинуть в пределах окна клавиатуры","Move within keyboard window","הזזה בתוך חלון המקלדת"),1f,ACTION,14,
+                    ()->{preferences().edit().putInt("placementX",50).putInt("placementLift",16).apply();configureKeyboardFrame();});
+            setPlacementControlHeight(move);attachPlacementDrag(move,0);
+        }
+        KeyButton size=key(tools,"↔",editLabel("Изменить ширину","Adjust width","שינוי רוחב"),1f,ACTION,14,()->{
+            if(mode==KeyboardPlacement.SPLIT){preferences().edit().putInt("placementGap",36).apply();updatePlacementGaps();}
+            else{preferences().edit().putInt("placementWidth",78).apply();configureKeyboardFrame();}
+        });
+        setPlacementControlHeight(size);attachPlacementDrag(size,mode==KeyboardPlacement.SPLIT?2:1);
+    }
+    private void setPlacementControlHeight(View view){
+        view.getLayoutParams().height=dp(34);
+    }
+    private void attachPlacementDrag(KeyButton key,int action){
+        key.setOnTouchListener(new View.OnTouchListener(){
+            float x,y;boolean moved;int width,horizontal,lift,gap;
+            public boolean onTouch(View view,MotionEvent event){
+                switch(event.getActionMasked()){
+                    case MotionEvent.ACTION_DOWN:
+                        x=event.getRawX();y=event.getRawY();moved=false;
+                        width=KeyboardPlacement.widthPercent(preferences().getInt("placementWidth",78));
+                        horizontal=KeyboardPlacement.position(preferences().getInt("placementX",50));
+                        lift=KeyboardPlacement.liftDp(preferences().getInt("placementLift",16),placementLiftLimit());
+                        gap=KeyboardPlacement.gapDp(preferences().getInt("placementGap",36));
+                        // Own this gesture even when the handle moves under the pointer.
+                        key.getParent().requestDisallowInterceptTouchEvent(true);
+                        key.setPressed(true);return true;
+                    case MotionEvent.ACTION_MOVE:
+                        if(event.getPointerCount()!=1)return true;
+                        float dx=event.getRawX()-x,dy=event.getRawY()-y;
+                        if(!moved&&Math.max(Math.abs(dx),Math.abs(dy))<dp(6))return true;
+                        moved=true;
+                        int frameWidth=Math.max(1,keyboardFrame.getWidth()-keyboardFrame.getPaddingLeft()-keyboardFrame.getPaddingRight());
+                        if(action==0){
+                            int travel=Math.max(dp(16),frameWidth-keyboard.getWidth());
+                            placementDragX=KeyboardPlacement.position(horizontal+Math.round(dx*100/travel));
+                            placementDragLift=KeyboardPlacement.liftDp(lift-Math.round(dy/getResources().getDisplayMetrics().density),placementLiftLimit());
+                        }else if(action==1){
+                            int direction=normalPlacement()==KeyboardPlacement.ONE_HAND&&preferences().getBoolean("placementRight",true)?-1:1;
+                            placementDragWidth=KeyboardPlacement.widthPercent(width+direction*Math.round(dx*100/frameWidth));
+                        }else placementDragGap=KeyboardPlacement.gapDp(gap+Math.round(dx/getResources().getDisplayMetrics().density));
+                        configureKeyboardFrame();updatePlacementGaps();return true;
+                    case MotionEvent.ACTION_CANCEL:
+                    case MotionEvent.ACTION_UP:
+                        key.setPressed(false);
+                        key.getParent().requestDisallowInterceptTouchEvent(false);
+                        if(moved&&event.getActionMasked()==MotionEvent.ACTION_UP){
+                            SharedPreferences.Editor changes=preferences().edit();
+                            if(placementDragX>=0)changes.putInt("placementX",placementDragX).putInt("placementLift",placementDragLift);
+                            if(placementDragWidth>=0)changes.putInt("placementWidth",placementDragWidth);
+                            if(placementDragGap>=0)changes.putInt("placementGap",placementDragGap);
+                            changes.apply();
+                        }
+                        placementDragWidth=placementDragX=placementDragLift=placementDragGap=-1;
+                        if(!moved&&event.getActionMasked()==MotionEvent.ACTION_UP)key.performClick();
+                        configureKeyboardFrame();updatePlacementGaps();return true;
+                }
+                return true;
+            }
+        });
+    }
+    private void addPlacementGap(LinearLayout row){
+        if(normalPlacement()!=KeyboardPlacement.SPLIT)return;
+        View gap=new View(this);
+        row.addView(gap,new LinearLayout.LayoutParams(placementGapPixels(),1));
+        placementGaps.add(gap);
+    }
+    private void updatePlacementGaps(){
+        for(View gap:placementGaps){
+            android.view.ViewGroup.LayoutParams params=gap.getLayoutParams();
+            params.width=placementGapPixels();gap.setLayoutParams(params);
+        }
+    }
+    private void centerPlacementGaps(){
+        for(View gap:placementGaps){
+            LinearLayout row=(LinearLayout)gap.getParent();
+            int middle=row.indexOfChild(gap);
+            float left=0,right=0;
+            for(int j=0;j<row.getChildCount();j++){
+                float weight=((LinearLayout.LayoutParams)row.getChildAt(j).getLayoutParams()).weight;
+                if(j<middle)left+=weight;
+                else if(j>middle)right+=weight;
+            }
+            if(left<=0||right<=0)continue;
+            for(int j=0;j<row.getChildCount();j++){
+                if(j==middle)continue;
+                View child=row.getChildAt(j);
+                LinearLayout.LayoutParams p=(LinearLayout.LayoutParams)child.getLayoutParams();
+                p.weight /= j<middle?left:right;
+                child.setLayoutParams(p);
+            }
+        }
+    }
+    private int placementGapPixels(){
+        return dp(Math.min(getResources().getConfiguration().screenWidthDp<390?44:84,
+                KeyboardPlacement.gapDp(fieldValue(placementDragGap,"placementGap",36))));
     }
     @Override public View onCreateInputView() {
         loadAppearance();
-        keyboard = new KeyboardSurface(this, () -> !voiceMode && !holdActive && !clipboardPanel && !loginConfirmPanel && !emojiPanel && !computerPanel && !layoutPanel && !languagePickerPanel && pendingClear==null, this::switchLanguage,this::cancelDigitPaste);
+        keyboard = new KeyboardSurface(this, () -> !voiceMode && !holdActive && !clipboardPanel && !loginConfirmPanel && !emojiPanel && !computerPanel && !layoutPanel && !languagePickerPanel && !textEditPanel && pendingClear==null, this::switchLanguage,this::cancelDigitPaste);
         keyboard.setOrientation(LinearLayout.VERTICAL);
         keyboard.addOnLayoutChangeListener((view,left,top,right,bottom,oldLeft,oldTop,oldRight,oldBottom)->{
             if(computerPanel&&right>left&&shouldUseWideComputer()!=computerWideRendered)
@@ -313,7 +460,7 @@ public final class AjadiImeService extends InputMethodService {
 
     @Override public void onStartInput(EditorInfo attribute, boolean restarting) {
         super.onStartInput(attribute, restarting);
-        cancelHeldKey();clearVoice();clearTranslation();closeComputer();closeLayoutPanel();languagePickerPanel=false;pendingClear=null;deleteUndo=null;manualCase=false;editor = attribute;
+        cancelHeldKey();clearVoice();clearTranslation();closeComputer();closeLayoutPanel();languagePickerPanel=false;pendingClear=null;clearTextEdit();deleteUndo=null;manualCase=false;editor = attribute;
         if(digitPasteText!=null&&(!numericKeyEditor()||!digitPastePackage.equals(attribute.packageName)))cancelDigitPaste();
         clearInlineAutofill();
         loginConfirmPanel=false;
@@ -354,7 +501,7 @@ public final class AjadiImeService extends InputMethodService {
         clipboardPanel = loginConfirmPanel = emojiPanel = false;
         closeComputer();closeLayoutPanel();deleteUndo=null;manualCase=false;
         cancelHeldKey();
-        languagePickerPanel=false;pendingClear=null;
+        languagePickerPanel=false;pendingClear=null;clearTextEdit();
         super.onFinishInputView(finishingInput);
     }
     @Override public void onFinishInput() {
@@ -363,7 +510,7 @@ public final class AjadiImeService extends InputMethodService {
         resetWordSession();
         cancelHeldKey();
         closeComputer();closeLayoutPanel();deleteUndo=null;manualCase=false;
-        languagePickerPanel=false;pendingClear=null;
+        languagePickerPanel=false;pendingClear=null;clearTextEdit();
         super.onFinishInput();
         if (cycle != null) cycle.reset();
         editor = null;
@@ -411,16 +558,16 @@ public final class AjadiImeService extends InputMethodService {
     }
     private void showInlineAutofill() {
         if(Build.VERSION.SDK_INT>=30&&systemInline!=null&&keyboard!=null&&!clipboardPanel&&!loginConfirmPanel&&!translationMode&&!voiceMode&&!emojiPanel
-                &&!languagePickerPanel&&pendingClear==null&&preferences().getBoolean("systemAutofill",true))systemInline.attach(keyboard);
+                &&!languagePickerPanel&&!textEditPanel&&pendingClear==null&&preferences().getBoolean("systemAutofill",true))systemInline.attach(keyboard);
     }
     private void clearInlineAutofill() {
         if(Build.VERSION.SDK_INT>=30&&systemInline!=null)systemInline.clear();
     }
     @Override public void onWindowHidden() {
-        languagePickerPanel=false;pendingClear=null;clearVoice();clearTranslation();cancelDigitPaste();cancelHeldKey();super.onWindowHidden();
+        languagePickerPanel=false;pendingClear=null;clearTextEdit();clearVoice();clearTranslation();cancelDigitPaste();cancelHeldKey();super.onWindowHidden();
     }
     @Override public void onUnbindInput() {
-        languagePickerPanel=false;pendingClear=null;clearVoice();clearTranslation();cancelDigitPaste();cancelHeldKey();super.onUnbindInput();
+        languagePickerPanel=false;pendingClear=null;clearTextEdit();clearVoice();clearTranslation();cancelDigitPaste();cancelHeldKey();super.onUnbindInput();
     }
     @Override public boolean onEvaluateFullscreenMode() { return false; }
 
@@ -1784,6 +1931,10 @@ public final class AjadiImeService extends InputMethodService {
         int modifiers=computer.consume()|extra;
         if(connection==null||!computerPanel)return;
         resetWordSession();
+        sendModifiedKey(connection,code,modifiers);
+        if(computerPanel&&isInputViewShown())render();
+    }
+    private void sendModifiedKey(InputConnection connection,int code,int modifiers){
         int held=0;
         long now=android.os.SystemClock.uptimeMillis();
         int[] bits={ComputerKeyboard.CTRL,ComputerKeyboard.ALT,ComputerKeyboard.SHIFT};
@@ -1800,7 +1951,6 @@ public final class AjadiImeService extends InputMethodService {
                 try{sendComputerEvent(connection,now,KeyEvent.ACTION_UP,ComputerKeyboard.modifierKey(bit),held);}
                 catch(RuntimeException editorGone){/* Release every remaining modifier. */}
             }
-            if(computerPanel&&isInputViewShown())render();
         }
     }
     private void sendComputerEvent(InputConnection connection,long down,int action,int code,int held){
@@ -1811,21 +1961,27 @@ public final class AjadiImeService extends InputMethodService {
     private void render() {
         wordDelete.clear();
         if (keyboard == null) return;
-        configureKeyboardFrame();
         clipboardPanel = loginConfirmPanel = emojiPanel = false;
+        configureKeyboardFrame();
+        placementGaps.clear();
         cancelHeldKey();
         keyboard.removeAllViews();shiftKey=null;
         if(voiceMode){renderVoicePanel();return;}
         if(computerPanel){renderComputer();return;}
+        if(textEditPanel&&textEditEligible()){renderTextEdit();return;}
         if(languagePickerPanel){renderLanguagePicker();return;}
         if(pendingClear!=null){renderClearFieldConfirm();return;}
         if(layoutPanel){KeyLayout.Language from=CorrectionEngine.detectScript(layoutOriginal);if(from!=null){renderLayoutPanel(from);return;}closeLayoutPanel();}
+        renderPlacementControls();
         updateAutoCapitalization();
         if(translationMode)renderTranslationToolbar();else{renderClipboardToolbar();refreshSuggestions();}
         if (!symbols && preferences().getBoolean("numberRow", false)) {
             LinearLayout numbers = row();
-            for (String value : KeyLayout.numberRow(language))
-                glyph(numbers, value, new String[0], 16);
+            String[] numberKeys=KeyLayout.numberRow(language);
+            for (int j=0;j<numberKeys.length;j++){
+                if(j==numberKeys.length/2)addPlacementGap(numbers);
+                glyph(numbers,numberKeys[j],new String[0],16);
+            }
         }
         String[][] rows = symbols ? KeyLayout.symbols(secondSymbols) : KeyLayout.letters(language);
         for (int i = 0; i < rows.length; i++) {
@@ -1837,6 +1993,7 @@ public final class AjadiImeService extends InputMethodService {
                 if(!symbols) refreshShiftIcon();
             }
             for (int j = 0; j < rows[i].length; j++) {
+                if(j==rows[i].length/2)addPlacementGap(r);
                 String value = rows[i][j];
                 glyph(r, value, symbols ? KeyLayout.symbolAlternatives(value) : KeyLayout.alternatives(language, i, j, value), 21);
             }
@@ -1855,6 +2012,8 @@ public final class AjadiImeService extends InputMethodService {
             attachHold(symbolKey,null,()->startActivity(new android.content.Intent(this,SettingsActivity.class)
                     .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)),500,false);
         }
+        if(textEditEligible()&&preferences().getBoolean("showTextEditor",false))
+            key(bottom,"✎","Text editing",1f,ACTION,16,this::openTextEdit);
         boolean globeVisible=preferences().getBoolean("showGlobe",false);
         boolean computerVisible=!translationMode&&preferences().getBoolean("showComputer",false);
         if(computerVisible){
@@ -1869,11 +2028,13 @@ public final class AjadiImeService extends InputMethodService {
                 if(manager!=null)manager.showInputMethodPicker();
             });
         }
-        punctuation(bottom, ",", "Comma", new String[]{"!", "?", ";", ":", "-", "@"});
+        punctuation(bottom, ",", "Comma", new String[]{"!", "?", ";", ":", "-", "@", "_", "|", "~"});
         boolean voiceHold=localToolsEligible()&&!translationMode&&preferences().getBoolean("showVoice",true);
         boolean directLanguageKey=!symbols&&!translationMode;
         float spaceWeight=(globeVisible||computerVisible)?4.55f:5.6f;
-        KeyButton space=key(bottom,"‹ "+language.display+" ›",voiceHold?"Space; swipe for language; hold for voice":"Space; swipe to change language",
+        addPlacementGap(bottom);
+        String spaceLabel=normalPlacement()==KeyboardPlacement.SPLIT?language.name():language.display;
+        KeyButton space=key(bottom,"‹ "+spaceLabel+" ›",voiceHold?"Space; swipe for language; hold for voice":"Space; swipe to change language",
                 spaceWeight-(directLanguageKey?1.05f:0),KEY,14,()->input(" "));
         if(voiceHold){
             space.setCornerMic(true,palette.hint);
@@ -1888,10 +2049,80 @@ public final class AjadiImeService extends InputMethodService {
                     1.05f,ACTION,13,()->switchLanguage(1));
             attachHold(direct,null,this::openLanguagePicker);
         }
-        punctuation(bottom, ".", "Period", new String[]{"?", "!", "…", ":", ";", "'"});
+        punctuation(bottom, ".", "Period", new String[]{"?", "!", "…", ":", ";", "'", "=", "`", "\\"});
         KeyButton enter=key(bottom,"",enterDescription(),1.5f,ACCENT,17,this::enter);
         enter.setIcon(enterIcon());
+        centerPlacementGaps();
         showInlineAutofill();
+    }
+    private boolean textEditEligible(){
+        return !translationMode&&!voiceMode&&!computerPanel&&!declaredLogin()
+                &&localToolsEligible()&&editor!=null
+                &&(editor.imeOptions&EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING)==0
+                &&(editor.inputType&InputType.TYPE_MASK_CLASS)==InputType.TYPE_CLASS_TEXT;
+    }
+    private void clearTextEdit(){
+        placementDragWidth=placementDragX=placementDragLift=placementDragGap=-1;
+        textEditPanel=textEditSelect=false;textEditEditor=null;textEditConnection=null;
+    }
+    private void openTextEdit(){
+        if(!textEditEligible()||!isInputViewShown())return;
+        InputConnection connection=getCurrentInputConnection();
+        if(connection==null)return;
+        textEditPanel=true;textEditSelect=false;textEditEditor=editor;textEditConnection=connection;
+        clearInlineAutofill();render();
+    }
+    private InputConnection activeTextEdit(){
+        InputConnection connection=getCurrentInputConnection();
+        if(!textEditPanel||!isInputViewShown()||!textEditEligible()||textEditEditor!=editor
+                ||textEditConnection!=connection)return null;
+        return connection;
+    }
+    private String editLabel(String ru,String en,String he){
+        return language==KeyLayout.Language.RU?ru:language==KeyLayout.Language.HE?he:en;
+    }
+    private void renderTextEdit(){
+        LinearLayout top=row();
+        editKey(top,"ABC",editLabel("Назад","Return to keyboard","חזרה למקלדת"),()->{clearTextEdit();render();});
+        editKey(top,textEditSelect?"✓+⇧":"⇧",editLabel("Расширять выделение","Extend selection","הרחבת בחירה"),()->{
+            if(activeTextEdit()!=null){textEditSelect=!textEditSelect;render();}
+        });
+        editKey(top,editLabel("Всё","All","הכול"),"Select all",()->editContext(android.R.id.selectAll));
+        editKey(top,"↶","Undo",()->editContext(android.R.id.undo));
+        editKey(top,"↷","Redo",()->editContext(android.R.id.redo));
+        LinearLayout move=row();
+        editKey(move,"|←","Line start",()->editMove(KeyEvent.KEYCODE_MOVE_HOME,0));
+        editKey(move,"«","Previous word",()->editMove(KeyEvent.KEYCODE_DPAD_LEFT,ComputerKeyboard.CTRL));
+        editKey(move,"←","Left",()->editMove(KeyEvent.KEYCODE_DPAD_LEFT,0));
+        editKey(move,"↑","Up one line",()->editMove(KeyEvent.KEYCODE_DPAD_UP,0));
+        editKey(move,"↓","Down one line",()->editMove(KeyEvent.KEYCODE_DPAD_DOWN,0));
+        editKey(move,"→","Right",()->editMove(KeyEvent.KEYCODE_DPAD_RIGHT,0));
+        editKey(move,"»","Next word",()->editMove(KeyEvent.KEYCODE_DPAD_RIGHT,ComputerKeyboard.CTRL));
+        editKey(move,"→|","Line end",()->editMove(KeyEvent.KEYCODE_MOVE_END,0));
+        LinearLayout clip=row();
+        editKey(clip,editLabel("Копировать","Copy","העתקה"),"Copy",()->editContext(android.R.id.copy));
+        editKey(clip,editLabel("Вырезать","Cut","גזירה"),"Cut",()->editContext(android.R.id.cut));
+        editKey(clip,editLabel("Вставить","Paste","הדבקה"),"Paste",()->editContext(android.R.id.paste));
+        TextView info=new TextView(this);
+        info.setText(editLabel("Работа команд зависит от приложения","Editing commands depend on the app","פקודות עריכה תלויות באפליקציה"));
+        info.setGravity(Gravity.CENTER);info.setTextColor(palette.text);info.setTextSize(11);
+        keyboard.addView(info,new LinearLayout.LayoutParams(-1,-2));
+    }
+    private void editKey(LinearLayout row,String title,String description,Runnable action){
+        key(row,title,description,1f,ACTION,14,action);
+    }
+    private void editContext(int action){
+        InputConnection connection=activeTextEdit();
+        if(connection==null)return;
+        if(!connection.performContextMenuAction(action)) android.widget.Toast.makeText(this,
+                editLabel("Команда недоступна","Action not supported","הפעולה אינה נתמכת"),
+                android.widget.Toast.LENGTH_SHORT).show();
+    }
+    private void editMove(int code,int meta){
+        InputConnection connection=activeTextEdit();
+        if(connection==null)return;
+        int modifier=meta|(textEditSelect?ComputerKeyboard.SHIFT:0);
+        sendModifiedKey(connection,code,modifier);
     }
     // Keep letter touch targets in place when only case changes.
     private void refreshShiftState() {
@@ -1942,12 +2173,13 @@ public final class AjadiImeService extends InputMethodService {
         }
     }
     @Override public boolean onKeyDown(int keyCode,KeyEvent event) {
-        if(keyCode==KeyEvent.KEYCODE_BACK&&(languagePickerPanel||pendingClear!=null))return true;
+        if(keyCode==KeyEvent.KEYCODE_BACK&&(languagePickerPanel||pendingClear!=null||textEditPanel))return true;
         return super.onKeyDown(keyCode,event);
     }
     @Override public boolean onKeyUp(int keyCode,KeyEvent event) {
         if(keyCode==KeyEvent.KEYCODE_BACK){
             if(languagePickerPanel){closeLanguagePicker();return true;}
+            if(textEditPanel){clearTextEdit();render();return true;}
             if(pendingClear!=null){dismissFieldClear(false);return true;}
         }
         return super.onKeyUp(keyCode,event);

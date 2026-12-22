@@ -131,7 +131,18 @@ public final class SettingsActivity extends Activity {
             // Show the privacy notice even if package metadata is unavailable.
         }
         text((version==null||version.isEmpty()?"":version+" • ")+"Без телеметрии и доступа клавиатуры к сети",14);
-        button("Версии и обновления",()->openDownload("https://github.com/ajadi/AjadiKeys/releases"));
+        Button updates=button("Версии и обновления",()->openDownload("https://github.com/ajadi/AjadiKeys/releases"));
+        final String installedVersion=version;
+        updates.setOnLongClickListener(v->{
+            if(installedVersion==null||!installedVersion.matches("(0|[1-9][0-9]{0,5})\\.(0|[1-9][0-9]{0,5})\\.(0|[1-9][0-9]{0,5})")){
+                android.widget.Toast.makeText(this,"Не удалось определить версию Ajadi Keys",android.widget.Toast.LENGTH_SHORT).show();
+                return true;
+            }
+            openDownload(android.net.Uri.parse("https://ajadi.github.io/AjadiKeys/").buildUpon()
+                    .appendQueryParameter("v",installedVersion).build().toString());
+            return true;
+        });
+        text("Удерживайте «Версии и обновления», чтобы проверить новую версию в браузере.",14);
     }
     private void showInput(SharedPreferences prefs){
         toggle(prefs,"autoCapitalize","Заглавная буква в начале предложения",false);
@@ -187,6 +198,8 @@ public final class SettingsActivity extends Activity {
     private void showAppearance(SharedPreferences prefs){
         toggle(prefs,"showGlobe","Кнопка смены языка",false);
         toggle(prefs,"showEmoji","Кнопка эмодзи",true);
+        toggle(prefs,"showTextEditor","Кнопка панели редактирования текста",false);
+        text("Команды редактирования зависят от приложения. В защищённых полях панели нет.",14);
         toggle(prefs,"showComputer","Расширенная компьютерная клавиатура",false);
         text("При двух кнопках: тап — режим разработчика, удержание — язык. На широком планшете — полная раскладка.",14);
         text("Цвета клавиатуры",16);
@@ -228,6 +241,11 @@ public final class SettingsActivity extends Activity {
         });
         main.addView(size);
         text("Одна рука в альбомной ориентации",19);
+        text("Расположение основной клавиатуры",16);
+        spinner(new String[]{"Обычная","Одна рука","Подвижная в окне клавиатуры","Разделённая"},
+                KeyboardPlacement.mode(prefs.getInt("placementMode",0)),
+                i->prefs.edit().putInt("placementMode",i).apply());
+        text("Расположение и ширину можно менять ручками на клавиатуре. На панель разработчика это не влияет.",14);
         toggle(prefs,"compactLandscape","Компактная клавиатура для одной руки",false);
         text("Расположение",16);
         spinner(new String[]{"Справа (правая рука)","Слева (левая рука)"},
