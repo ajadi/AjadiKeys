@@ -1763,9 +1763,25 @@ public final class AjadiImeService extends InputMethodService {
         resetWordSession();computer.reset();computerPanel=true;render();
     }
     private void computerModifier(LinearLayout r,String label,int flag){
-        key(r,label,label+(computer.armed(flag)?" on":" off"),1,computer.armed(flag)?ACCENT:ACTION,14,()->{
+        boolean armed=computer.armed(flag);
+        KeyButton modifier=key(r,label,label+(armed?" on":" off"),1,armed?ACCENT:ACTION,14,()->{
             computer.toggle(flag);render();
         });
+        if(fullLandscapeComputer()&&armed)markActiveModifier(modifier);
+    }
+    private boolean fullLandscapeComputer(){
+        return computerPanel&&!computerCompactPanel&&computerLandscape()&&computerWideRendered;
+    }
+    private void markActiveModifier(KeyButton button){
+        button.setSelected(true);
+        button.setKeyHint("•",palette.accentText);
+    }
+    private void computerCaps(LinearLayout row){
+        boolean active=computer.caps();
+        KeyButton caps=key(row,"Caps","Caps Lock"+(active?" on":" off"),1,active?ACCENT:ACTION,13,()->{
+            computer.toggleCaps();render();
+        });
+        if(active)markActiveModifier(caps);
     }
     private void computerKey(LinearLayout r,String label,int code,int extra,float weight){
         KeyButton button=key(r,label,label,weight,KEY,14,()->sendComputerKey(code,extra));
@@ -1794,22 +1810,95 @@ public final class AjadiImeService extends InputMethodService {
         computerKey(fn,"Esc",KeyEvent.KEYCODE_ESCAPE,0,1);
         for(int i=0;i<12;i++)computerKey(fn,"F"+(i+1),KeyEvent.KEYCODE_F1+i,0,1);
         LinearLayout digits=row();
-        for(char c:"`1234567890-=".toCharArray())computerKey(digits,String.valueOf(c),ComputerKeyboard.keyCode(c),0,1);
+        for(char c:"`1234567890-=".toCharArray())wideComputerCharacter(digits,c);
         computerKey(digits,"⌫",KeyEvent.KEYCODE_DEL,0,1.3f);
         LinearLayout qwerty=row();
         computerKey(qwerty,"Tab",KeyEvent.KEYCODE_TAB,0,1.3f);
-        for(char c:"qwertyuiop[]\\".toCharArray())computerKey(qwerty,String.valueOf(c),ComputerKeyboard.keyCode(c),0,1);
+        for(char c:"qwertyuiop[]\\".toCharArray())wideComputerCharacter(qwerty,c);
         LinearLayout home=row();
         computerModifier(home,"Ctrl",ComputerKeyboard.CTRL);
-        for(char c:"asdfghjkl;'".toCharArray())computerKey(home,String.valueOf(c),ComputerKeyboard.keyCode(c),0,1);
+        if(computerLandscape())computerCaps(home);
+        for(char c:"asdfghjkl;'".toCharArray())wideComputerCharacter(home,c);
         computerKey(home,"Enter",KeyEvent.KEYCODE_ENTER,0,1.5f);
         LinearLayout low=row();
         computerModifier(low,"Shift",ComputerKeyboard.SHIFT);
-        for(char c:"zxcvbnm,./".toCharArray())computerKey(low,String.valueOf(c),ComputerKeyboard.keyCode(c),0,1);
+        for(char c:"zxcvbnm,./".toCharArray())wideComputerCharacter(low,c);
         computerKey(low,"Del",KeyEvent.KEYCODE_FORWARD_DEL,0,1);
         renderComputerBottom(true);
-        LinearLayout nav=row();
-        computerKeys(nav,new String[]{"Home","End","PgUp","PgDn"},new int[]{KeyEvent.KEYCODE_MOVE_HOME,KeyEvent.KEYCODE_MOVE_END,KeyEvent.KEYCODE_PAGE_UP,KeyEvent.KEYCODE_PAGE_DOWN});
+        if(!computerLandscape()){
+            LinearLayout nav=row();
+            computerKeys(nav,new String[]{"Home","End","PgUp","PgDn"},new int[]{KeyEvent.KEYCODE_MOVE_HOME,KeyEvent.KEYCODE_MOVE_END,KeyEvent.KEYCODE_PAGE_UP,KeyEvent.KEYCODE_PAGE_DOWN});
+        }
+    }
+    private void wideComputerCharacter(LinearLayout row,char physical){
+        if(!computerLandscape()){
+            computerKey(row,String.valueOf(physical),ComputerKeyboard.keyCode(physical),0,1);
+            return;
+        }
+        char mapped=ComputerKeyboard.landscapeLetter(language,physical);
+        KeyButton button=key(row,String.valueOf(mapped),String.valueOf(mapped),1,KEY,14,()->{
+            boolean shortcut=computer.armed(ComputerKeyboard.CTRL)||computer.armed(ComputerKeyboard.ALT)
+                    ||computer.armed(ComputerKeyboard.SUPER);
+            if(mapped==physical||shortcut){
+                if(!shortcut)recordInteraction();
+                sendComputerKey(ComputerKeyboard.keyCode(physical),0);
+            }else{
+                InputConnection connection=getCurrentInputConnection();
+                if(connection==null||!computerPanel||computerCompactPanel)return;
+                boolean uppercase=((computer.consume()&ComputerKeyboard.SHIFT)!=0)^computer.caps();
+                String value=KeyLayout.shifted(String.valueOf(mapped),language,uppercase);
+                resetWordSession();deleteUndo=null;
+                if(connection.commitText(value,1))recordInteraction();
+                if(computerPanel&&isInputViewShown())render();
+            }
+        });
+        if(mapped==physical&&!Character.isLetter(physical)){
+            int symbol=virtualShiftSymbol(ComputerKeyboard.keyCode(physical));
+            if(symbol>0&&Character.isValidCodePoint(symbol)&&!Character.isISOControl(symbol)
+                    &&!Character.isWhitespace(symbol)&&symbol!=physical)
+                button.setKeyHint(new String(Character.toChars(symbol)),palette.hint);
+        }
+        button.setTag(new Glyph(String.valueOf(mapped),new String[0]));
+        attachPreview(button);
+    }
+    private int virtualShiftSymbol(int keyCode){
+        try{
+            android.view.KeyCharacterMap map=android.view.KeyCharacterMap.load(android.view.KeyCharacterMap.VIRTUAL_KEYBOARD);
+            return map.get(keyCode,KeyEvent.META_SHIFT_ON|KeyEvent.META_SHIFT_LEFT_ON);
+        }catch(android.view.KeyCharacterMap.UnavailableException unavailable){
+            return 0;
+        }
+    }
+    private void addWideComputerSpace(LinearLayout base){
+        KeyButton space=key(base,"Space",editLabel("Пробел; свайп меняет язык","Space; swipe to change language","רווח; החלקה מחליפה שפה"),
+                4,KEY,14,()->{recordInteraction();sendComputerKey(KeyEvent.KEYCODE_SPACE,0);});
+        space.setOnTouchListener(new View.OnTouchListener(){
+            float x,y;boolean canceled;int direction;
+            public boolean onTouch(View view,MotionEvent event){
+                switch(event.getActionMasked()){
+                    case MotionEvent.ACTION_DOWN:
+                        x=event.getRawX();y=event.getRawY();canceled=false;direction=0;space.setPressed(true);
+                        return true;
+                    case MotionEvent.ACTION_MOVE:
+                    case MotionEvent.ACTION_UP:
+                        float dx=event.getRawX()-x,dy=event.getRawY()-y;
+                        if(!canceled&&Math.abs(dx)>=dp(42)&&Math.abs(dx)>1.5f*Math.abs(dy))direction=dx>0?1:-1;
+                        if(Math.abs(dy)>dp(24)&&Math.abs(dy)>=Math.abs(dx))canceled=true;
+                        if(event.getActionMasked()==MotionEvent.ACTION_MOVE)return true;
+                        space.setPressed(false);
+                        if(!canceled){
+                            if(direction!=0)switchLanguage(direction);
+                            else if(Math.abs(dx)<dp(24)&&Math.abs(dy)<dp(24))space.performClick();
+                        }
+                        return true;
+                    case MotionEvent.ACTION_POINTER_DOWN:
+                    case MotionEvent.ACTION_CANCEL:
+                        canceled=true;space.setPressed(false);return true;
+                    default:return true;
+                }
+            }
+        });
+        addLanguageKey(base,0.95f);
     }
     private void computerPage(LinearLayout row,String label,String description,int page,float weight){
         key(row,label,description,weight,computer.page==page?ACCENT:ACTION,12,()->{
@@ -1837,9 +1926,14 @@ public final class AjadiImeService extends InputMethodService {
             LinearLayout f1=row(),f2=row();
             for(int i=0;i<6;i++)computerKey(f1,"F"+(i+1),KeyEvent.KEYCODE_F1+i,0,1);
             for(int i=6;i<12;i++)computerKey(f2,"F"+(i+1),KeyEvent.KEYCODE_F1+i,0,1);
-            computerKeys(row(),new String[]{"Home","End","PgUp","PgDn","Ins","Del"},
-                    new int[]{KeyEvent.KEYCODE_MOVE_HOME,KeyEvent.KEYCODE_MOVE_END,KeyEvent.KEYCODE_PAGE_UP,
-                            KeyEvent.KEYCODE_PAGE_DOWN,KeyEvent.KEYCODE_INSERT,KeyEvent.KEYCODE_FORWARD_DEL});
+            if(computerLandscape()){
+                computerKeys(row(),new String[]{"Ins","Del"},
+                        new int[]{KeyEvent.KEYCODE_INSERT,KeyEvent.KEYCODE_FORWARD_DEL});
+            }else{
+                computerKeys(row(),new String[]{"Home","End","PgUp","PgDn","Ins","Del"},
+                        new int[]{KeyEvent.KEYCODE_MOVE_HOME,KeyEvent.KEYCODE_MOVE_END,KeyEvent.KEYCODE_PAGE_UP,
+                                KeyEvent.KEYCODE_PAGE_DOWN,KeyEvent.KEYCODE_INSERT,KeyEvent.KEYCODE_FORWARD_DEL});
+            }
         }else if(computer.page==ComputerKeyboard.QWERTY){
             computerCharacters("1234567890",0);computerCharacters("qwertyuiop",0);computerCharacters("asdfghjkl",0);
             LinearLayout r=row();
@@ -1863,9 +1957,17 @@ public final class AjadiImeService extends InputMethodService {
     }
     private void renderCompactComputer(){
         LinearLayout top=row(),bottom=row();
-        computerKeys(top,new String[]{"Esc","/","-","Home","↑","End","PgUp"},
-                new int[]{KeyEvent.KEYCODE_ESCAPE,KeyEvent.KEYCODE_SLASH,KeyEvent.KEYCODE_MINUS,
-                        KeyEvent.KEYCODE_MOVE_HOME,KeyEvent.KEYCODE_DPAD_UP,KeyEvent.KEYCODE_MOVE_END,KeyEvent.KEYCODE_PAGE_UP});
+        computerKeys(top,new String[]{"Esc","/","-"},
+                new int[]{KeyEvent.KEYCODE_ESCAPE,KeyEvent.KEYCODE_SLASH,KeyEvent.KEYCODE_MINUS});
+        if(computerLandscape()){
+            top.setBaselineAligned(false);
+            landscapeNavigationKey(top,true,false);
+            computerKey(top,"↑",KeyEvent.KEYCODE_DPAD_UP,0,1);
+            landscapeNavigationKey(top,false,false);
+        }else{
+            computerKeys(top,new String[]{"Home","↑","End","PgUp"},
+                    new int[]{KeyEvent.KEYCODE_MOVE_HOME,KeyEvent.KEYCODE_DPAD_UP,KeyEvent.KEYCODE_MOVE_END,KeyEvent.KEYCODE_PAGE_UP});
+        }
         String keyboardLabel=language==KeyLayout.Language.RU?"Вернуться к клавиатуре разработчика"
                 :language==KeyLayout.Language.HE?"חזרה למקלדת המפתחים":"Return to developer keyboard";
         KeyButton full=key(top,"",keyboardLabel,1,ACTION,15,()->{computerCompactPanel=false;render();});
@@ -1873,8 +1975,9 @@ public final class AjadiImeService extends InputMethodService {
         computerKey(bottom,"Tab",KeyEvent.KEYCODE_TAB,0,1);
         computerModifier(bottom,"Ctrl",ComputerKeyboard.CTRL);
         computerModifier(bottom,"Alt",ComputerKeyboard.ALT);
-        computerKeys(bottom,new String[]{"←","↓","→","PgDn"},new int[]{KeyEvent.KEYCODE_DPAD_LEFT,
-                KeyEvent.KEYCODE_DPAD_DOWN,KeyEvent.KEYCODE_DPAD_RIGHT,KeyEvent.KEYCODE_PAGE_DOWN});
+        computerKeys(bottom,new String[]{"←","↓","→"},new int[]{KeyEvent.KEYCODE_DPAD_LEFT,
+                KeyEvent.KEYCODE_DPAD_DOWN,KeyEvent.KEYCODE_DPAD_RIGHT});
+        if(!computerLandscape())computerKey(bottom,"PgDn",KeyEvent.KEYCODE_PAGE_DOWN,0,1);
         String settings=language==KeyLayout.Language.RU?"Настройки клавиатуры"
                 :language==KeyLayout.Language.HE?"הגדרות המקלדת":"Keyboard settings";
         key(bottom,"⚙︎",settings,1,ACTION,17,()->startActivity(new android.content.Intent(this,SettingsActivity.class)
@@ -1894,7 +1997,9 @@ public final class AjadiImeService extends InputMethodService {
         if(wide){
             key(base,"ABC","Return to normal keyboard",1.3f,ACTION,14,()->{closeComputer();render();});
             computerModifier(base,"Alt",ComputerKeyboard.ALT);
-            computerKey(base,"Space",KeyEvent.KEYCODE_SPACE,0,4);
+            if(computerLandscape())computerModifier(base,"Super",ComputerKeyboard.SUPER);
+            if(computerLandscape())addWideComputerSpace(base);
+            else computerKey(base,"Space",KeyEvent.KEYCODE_SPACE,0,4);
             computerKey(base,"Ins",KeyEvent.KEYCODE_INSERT,0,1);
             addCompactComputerToggle(base);
         }else{
@@ -1909,15 +2014,47 @@ public final class AjadiImeService extends InputMethodService {
         LinearLayout upper=computerSubRow(),lower=computerSubRow();
         arrows.addView(upper,new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,LinearLayout.LayoutParams.WRAP_CONTENT));
         arrows.addView(lower,new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,LinearLayout.LayoutParams.WRAP_CONTENT));
-        upper.addView(new View(this),new LinearLayout.LayoutParams(0,0,1));
+        if(computerLandscape()){
+            upper.setBaselineAligned(false);
+            landscapeNavigationKey(upper,true,true);
+        }else upper.addView(new View(this),new LinearLayout.LayoutParams(0,0,1));
         computerArrow(upper,"↑",KeyEvent.KEYCODE_DPAD_UP);
-        upper.addView(new View(this),new LinearLayout.LayoutParams(0,0,1));
+        if(computerLandscape())landscapeNavigationKey(upper,false,true);
+        else upper.addView(new View(this),new LinearLayout.LayoutParams(0,0,1));
         computerArrow(lower,"←",KeyEvent.KEYCODE_DPAD_LEFT);
         computerArrow(lower,"↓",KeyEvent.KEYCODE_DPAD_DOWN);
         computerArrow(lower,"→",KeyEvent.KEYCODE_DPAD_RIGHT);
     }
+    private boolean computerLandscape(){
+        return getResources().getConfiguration().orientation==Configuration.ORIENTATION_LANDSCAPE;
+    }
+    private void landscapeNavigationKey(LinearLayout row,boolean start,boolean alignToArrows){
+        String label=start?"Home":"End",hint=start?"PgUp":"PgDn";
+        int primary=start?KeyEvent.KEYCODE_MOVE_HOME:KeyEvent.KEYCODE_MOVE_END;
+        int alternate=start?KeyEvent.KEYCODE_PAGE_UP:KeyEvent.KEYCODE_PAGE_DOWN;
+        KeyButton button=key(row,label,label+"; "+editLabel("удерживайте для ","hold for ","החזקה עבור ")+hint,
+                1,alignToArrows?ACTION:KEY,10,()->sendComputerKey(primary,0));
+        android.text.SpannableString caption=new android.text.SpannableString(label+"\n"+hint);
+        caption.setSpan(new android.text.style.RelativeSizeSpan(0.8f),label.length()+1,caption.length(),
+                android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        caption.setSpan(new android.text.style.ForegroundColorSpan(palette.hint),label.length()+1,caption.length(),
+                android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        button.setSingleLine(false);
+        button.setIncludeFontPadding(false);
+        button.setMaxLines(2);
+        button.setLineSpacing(0,0.9f);
+        int height=getResources().getConfiguration().screenHeightDp;
+        float labelDp=alignToArrows&&ComputerKeyboard.landscapeArrowHeight(height)<=19?8f:10f;
+        button.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP,labelDp);
+        button.setText(caption);
+        if(alignToArrows)setComputerArrowSize(button);
+        attachHold(button,null,()->sendComputerKey(alternate,0));
+    }
     private void computerArrow(LinearLayout row,String label,int code){
         KeyButton button=key(row,label,label,1,ACTION,15,()->sendComputerKey(code,0));
+        setComputerArrowSize(button);
+    }
+    private void setComputerArrowSize(KeyButton button){
         LinearLayout.LayoutParams size=(LinearLayout.LayoutParams)button.getLayoutParams();
         Configuration config=getResources().getConfiguration();
         size.height=dp(config.orientation==Configuration.ORIENTATION_LANDSCAPE
@@ -1929,15 +2066,18 @@ public final class AjadiImeService extends InputMethodService {
         deleteUndo=null;
         InputConnection connection=getCurrentInputConnection();
         int modifiers=computer.consume()|extra;
+        if(fullLandscapeComputer()){
+            if(computer.caps())modifiers|=ComputerKeyboard.CAPS;
+        }else modifiers&=~ComputerKeyboard.SUPER;
         if(connection==null||!computerPanel)return;
         resetWordSession();
         sendModifiedKey(connection,code,modifiers);
         if(computerPanel&&isInputViewShown())render();
     }
     private void sendModifiedKey(InputConnection connection,int code,int modifiers){
-        int held=0;
+        int held=modifiers&ComputerKeyboard.CAPS;
         long now=android.os.SystemClock.uptimeMillis();
-        int[] bits={ComputerKeyboard.CTRL,ComputerKeyboard.ALT,ComputerKeyboard.SHIFT};
+        int[] bits={ComputerKeyboard.CTRL,ComputerKeyboard.ALT,ComputerKeyboard.SHIFT,ComputerKeyboard.SUPER};
         try{
             for(int bit:bits)if((modifiers&bit)!=0){
                 held|=bit;sendComputerEvent(connection,now,KeyEvent.ACTION_DOWN,ComputerKeyboard.modifierKey(bit),held);
@@ -1967,9 +2107,9 @@ public final class AjadiImeService extends InputMethodService {
         cancelHeldKey();
         keyboard.removeAllViews();shiftKey=null;
         if(voiceMode){renderVoicePanel();return;}
+        if(languagePickerPanel){renderLanguagePicker();return;}
         if(computerPanel){renderComputer();return;}
         if(textEditPanel&&textEditEligible()){renderTextEdit();return;}
-        if(languagePickerPanel){renderLanguagePicker();return;}
         if(pendingClear!=null){renderClearFieldConfirm();return;}
         if(layoutPanel){KeyLayout.Language from=CorrectionEngine.detectScript(layoutOriginal);if(from!=null){renderLayoutPanel(from);return;}closeLayoutPanel();}
         renderPlacementControls();
@@ -2041,14 +2181,7 @@ public final class AjadiImeService extends InputMethodService {
             space.setPadding(dp(15),0,dp(15),0);
             attachHold(space,null,this::openVoice);
         }
-        if(directLanguageKey){
-            String description=language==KeyLayout.Language.RU?"Сменить язык; удержание — список языков"
-                    :language==KeyLayout.Language.HE?"החלפת שפה; לחיצה ארוכה לרשימת שפות"
-                    :"Switch language; hold for language list";
-            KeyButton direct=key(bottom,language.name(),description+"; "+language.display,
-                    1.05f,ACTION,13,()->switchLanguage(1));
-            attachHold(direct,null,this::openLanguagePicker);
-        }
+        if(directLanguageKey)addLanguageKey(bottom,1.05f);
         punctuation(bottom, ".", "Period", new String[]{"?", "!", "…", ":", ";", "'", "=", "`", "\\"});
         KeyButton enter=key(bottom,"",enterDescription(),1.5f,ACCENT,17,this::enter);
         enter.setIcon(enterIcon());
@@ -2139,8 +2272,16 @@ public final class AjadiImeService extends InputMethodService {
         }
         refreshShiftIcon();
     }
+    private void addLanguageKey(LinearLayout row,float weight){
+        String description=language==KeyLayout.Language.RU?"Сменить язык; удержание — список языков"
+                :language==KeyLayout.Language.HE?"החלפת שפה; לחיצה ארוכה לרשימת שפות"
+                :"Switch language; hold for language list";
+        KeyButton direct=key(row,language.name(),description+"; "+language.display,
+                weight,ACTION,13,()->switchLanguage(1));
+        attachHold(direct,null,this::openLanguagePicker);
+    }
     private void openLanguagePicker() {
-        if(symbols||translationMode||!isInputViewShown())return;
+        if((symbols&&!computerPanel)||translationMode||!isInputViewShown())return;
         languagePickerPanel=true;
         render();
     }
